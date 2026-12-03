@@ -25,7 +25,7 @@
   },
   "devDependencies": {
     "@pictogrammers/element": "^0.0.87",
-    "@pictogrammers/element-esbuild": "^0.0.31",
+    "@pictogrammers/element-esbuild": "^0.0.32",
     "@pictogrammers/element-jest": "^0.1.10",
     "@pictogrammers/fnt": "^1.2.0",
     "@pictogrammers/node-connector": "^0.9.11",

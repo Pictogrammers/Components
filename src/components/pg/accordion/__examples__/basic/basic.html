@@ -1,0 +1,32 @@
+<div class="example">
+  <h4>Single</h4>
+  <pg-accordion>
+    <pg-accordion-item label="What is this?" open>
+      An accordion shows one section at a time.
+    </pg-accordion-item>
+    <pg-accordion-item label="How do I use it?">
+      Click a header, or use the arrow keys to move between headers and Enter to toggle.
+    </pg-accordion-item>
+    <pg-accordion-item label="Disabled" disabled>
+      Not reachable.
+    </pg-accordion-item>
+    <pg-accordion-item label="Last section">
+      The final section.
+    </pg-accordion-item>
+  </pg-accordion>
+  <h4>Multiple</h4>
+  <pg-accordion multiple part="multiple">
+    <pg-accordion-item label="First" open>
+      First content.
+    </pg-accordion-item>
+    <pg-accordion-item label="Second" open>
+      Second content.
+    </pg-accordion-item>
+    <pg-accordion-item label="Third">
+      Third content.
+    </pg-accordion-item>
+  </pg-accordion>
+  <div>
+    <code>ontoggle: <span part="value"></span></code>
+  </div>
+</div>

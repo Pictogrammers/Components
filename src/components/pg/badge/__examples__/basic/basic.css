@@ -1,0 +1,17 @@
+.example-flex {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.anchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.overlay {
+  position: absolute;
+  top: -0.5rem;
+  right: -0.75rem;
+}

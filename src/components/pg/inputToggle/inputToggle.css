@@ -1,0 +1,92 @@
+:host {
+  display: inline-flex;
+}
+
+[part="button"] {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--pg-input-toggle-gap, 0.5rem);
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-family: var(--pg-font-family, system-ui);
+  font-size: var(--pg-input-toggle-font-size, 1rem);
+  color: var(--pg-input-toggle-color, #453C4F);
+  cursor: var(--pg-cursor-default, default);
+}
+
+[part="track"] {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  width: var(--pg-input-toggle-width, 2.5rem);
+  height: var(--pg-input-toggle-height, 1.5rem);
+  border: 2px solid var(--pg-input-toggle-border-color, #453C4F);
+  border-radius: calc(var(--pg-input-toggle-height, 1.5rem) / 2);
+  background-color: var(--pg-input-toggle-background-color, #FFFFFF);
+  transition: background-color 0.15s ease-in-out;
+}
+
+[part="thumb"] {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  box-sizing: border-box;
+  width: calc(var(--pg-input-toggle-height, 1.5rem) - 8px);
+  height: calc(var(--pg-input-toggle-height, 1.5rem) - 8px);
+  border-radius: 50%;
+  background-color: var(--pg-input-toggle-thumb-color, #453C4F);
+  transition: transform 0.15s ease-in-out, background-color 0.15s ease-in-out;
+}
+
+/* Checked */
+.checked [part="track"] {
+  background-color: var(--pg-input-toggle-checked-background-color, #453C4F);
+  border-color: var(--pg-input-toggle-checked-border-color, #453C4F);
+}
+.checked [part="thumb"] {
+  background-color: var(--pg-input-toggle-checked-thumb-color, #FFFFFF);
+  transform: translateX(calc(var(--pg-input-toggle-width, 2.5rem) - var(--pg-input-toggle-height, 1.5rem)));
+}
+
+/* Hover */
+[part="button"]:not(:disabled):not(.readonly):hover [part="track"] {
+  border-color: var(--pg-input-toggle-hover-border-color, #4f8ff9);
+}
+
+/* Focus */
+[part="button"]:focus-visible [part="track"] {
+  box-shadow: 0 0 0 3px var(--pg-focus-color, rgb(79, 143, 249, 0.5));
+}
+
+/* Read only */
+[part="button"].readonly {
+  cursor: default;
+}
+
+/* Disabled */
+[part="button"]:disabled {
+  color: var(--pg-input-toggle-disabled-color, #AAAAAA);
+}
+[part="button"]:disabled [part="track"] {
+  border-color: var(--pg-input-toggle-disabled-color, #AAAAAA);
+  background-color: var(--pg-input-toggle-disabled-background-color, #FFFFFF);
+}
+[part="button"]:disabled [part="thumb"] {
+  background-color: var(--pg-input-toggle-disabled-color, #AAAAAA);
+}
+[part="button"].checked:disabled [part="track"] {
+  background-color: var(--pg-input-toggle-disabled-color, #AAAAAA);
+}
+[part="button"].checked:disabled [part="thumb"] {
+  background-color: var(--pg-input-toggle-disabled-background-color, #FFFFFF);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [part="track"],
+  [part="thumb"] {
+    transition: none;
+  }
+}

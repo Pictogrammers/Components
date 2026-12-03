@@ -1,0 +1,9 @@
+:host {
+  display: block;
+}
+
+[part="accordion"] {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--pg-accordion-border-color, #D9D6DC);
+}
