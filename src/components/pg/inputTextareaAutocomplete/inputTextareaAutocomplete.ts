@@ -76,6 +76,27 @@ export default class PgInputTextareaAutocomplete extends PgInputTextarea {
     this.$input.addEventListener('input', this.handleCursorMove.bind(this));
     this.$input.addEventListener('click', this.handleCursorMove.bind(this));
     this.$input.addEventListener('keyup', this.handleCursorMove.bind(this));
+    this.$input.addEventListener('keydown', this.#handleKeyDown.bind(this));
+  }
+
+  #handleKeyDown(e: KeyboardEvent) {
+    if (!this.#menuOpen || !this.#activeOverlay) {
+      return;
+    }
+    switch (e.key) {
+      case 'ArrowDown':
+        // Only an explicit ArrowDown moves focus into the menu
+        e.preventDefault();
+        this.#activeOverlay.$menu.focus(0);
+        break;
+      case 'Escape':
+        e.preventDefault();
+        this.#dismissed = this.#pendingMatchInfo
+          ? { row: this.#pendingMatchInfo.row, matchStart: this.#pendingMatchInfo.matchStart }
+          : null;
+        this.#closeMenu();
+        break;
+    }
   }
 
   focus() {
@@ -126,6 +147,8 @@ export default class PgInputTextareaAutocomplete extends PgInputTextarea {
   #activeOverlay: PgOverlayMenu | null = null;
   #ghostElement: HTMLDivElement | null = null;
   #pendingMatchInfo: { row: number; matchStart: number; matchEnd: number; triggerChar: string } | null = null;
+  // Token closed with Escape, stays closed until the text changes
+  #dismissed: { row: number; matchStart: number } | null = null;
 
   #closeMenu() {
     if (this.#menuOpen && this.#activeOverlay) {
@@ -169,16 +192,44 @@ export default class PgInputTextareaAutocomplete extends PgInputTextarea {
     const promise = PgOverlayMenu.open({
       source: ghost,
       items: options,
+      // Keep typing in the textarea, ArrowDown moves focus into the menu
+      preventFocus: true,
     });
-    const newEl = Array.from(document.querySelectorAll('pg-overlay-menu')).find(el => !prevMenus.has(el as PgOverlayMenu));
-    this.#activeOverlay = (newEl ?? null) as PgOverlayMenu | null;
+    const overlay = (Array.from(document.querySelectorAll('pg-overlay-menu'))
+      .find(el => !prevMenus.has(el as PgOverlayMenu)) ?? null) as PgOverlayMenu | null;
+    this.#activeOverlay = overlay;
+
+    // Typing while focused in the menu goes back to the textarea. Moving focus
+    // during keydown sends the character to the textarea.
+    // Escape inside the menu returns to the textarea, a click elsewhere does not.
+    // Capture phase: the menu item closes the overlay in its own keydown, and
+    // the awaiting code below runs before the event would bubble back up.
+    let escapedFromMenu = false;
+    overlay?.addEventListener('keydown', (e: KeyboardEvent) => {
+      const printable = e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey;
+      if (printable || e.key === 'Backspace' || e.key === 'Delete') {
+        textArea.focus();
+      } else if (e.key === 'Escape') {
+        escapedFromMenu = true;
+      }
+    }, true);
+    // ArrowUp on the first option returns to the textarea, menu stays open
+    overlay?.$menu.addEventListener('wrap', (e: CustomEvent) => {
+      if (e.detail.direction === 'up') {
+        e.preventDefault();
+        textArea.focus();
+      }
+    });
 
     const result = await promise;
 
     ghost.remove();
     if (this.#ghostElement === ghost) this.#ghostElement = null;
-    this.#menuOpen = false;
-    this.#activeOverlay = null;
+    // A newer menu may already be open, only reset state owned by this one
+    if (this.#activeOverlay === overlay) {
+      this.#menuOpen = false;
+      this.#activeOverlay = null;
+    }
 
     if (result !== undefined) {
       const { item } = result;
@@ -194,9 +245,12 @@ export default class PgInputTextareaAutocomplete extends PgInputTextarea {
       const absStart = linePos + matchInfo.matchStart;
       const absEnd = linePos + matchInfo.matchEnd;
 
-      const newText = text.substring(0, absStart) + matchInfo.triggerChar + item.value + text.substring(absEnd);
+      // Follow with a space so the caret leaves the token and the menu stays closed
+      const after = text.substring(absEnd);
+      const spacer = /^\s/.test(after) ? '' : ' ';
+      const newText = text.substring(0, absStart) + matchInfo.triggerChar + item.value + spacer + after;
       textArea.value = newText;
-      const newCursorPos = absStart + matchInfo.triggerChar.length + String(item.value).length;
+      const newCursorPos = absStart + matchInfo.triggerChar.length + String(item.value).length + 1;
       textArea.setSelectionRange(newCursorPos, newCursorPos);
 
       this.skipValue = true;
@@ -204,13 +258,21 @@ export default class PgInputTextareaAutocomplete extends PgInputTextarea {
       this.dispatchEvent(new CustomEvent('change', {
         detail: { value: newText, name: this.name }
       }));
+      textArea.focus();
+    } else if (escapedFromMenu) {
+      // Stay closed for this token, the Escape keyup lands in the textarea
+      this.#dismissed = this.#pendingMatchInfo
+        ? { row: this.#pendingMatchInfo.row, matchStart: this.#pendingMatchInfo.matchStart }
+        : null;
+      textArea.focus();
     }
-
-    textArea.focus();
   }
 
   handleCursorMove(event: Event) {
     const textArea = event.target as HTMLTextAreaElement;
+    if (event.type === 'input') {
+      this.#dismissed = null;
+    }
     const { row, col: column } = getCursorRowCol(textArea);
 
     let matchIndex = 0;
@@ -249,7 +311,10 @@ export default class PgInputTextareaAutocomplete extends PgInputTextarea {
       detail: { column, row, matchIndex, matchText, setOptions }
     }));
 
-    if (!pendingOptions || (pendingOptions as any[]).length === 0) {
+    const dismissed = this.#dismissed !== null
+      && this.#dismissed.row === row
+      && this.#dismissed.matchStart === matchStart;
+    if (!pendingOptions || (pendingOptions as any[]).length === 0 || dismissed) {
       this.#closeMenu();
       return;
     }

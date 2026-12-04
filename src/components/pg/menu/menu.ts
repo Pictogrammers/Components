@@ -45,10 +45,16 @@ export default class PgMenu extends HTMLElement {
         });
         $item.addEventListener('up', (e: any) => {
           const { index } = e.detail;
+          if (index <= this.#firstFocusable() && !this.#wrap('up')) {
+            return;
+          }
           this.#focus(index - 1, -1, index);
         });
         $item.addEventListener('down', (e: any) => {
           const { index } = e.detail;
+          if (index >= this.#lastFocusable() && !this.#wrap('down')) {
+            return;
+          }
           this.#focus(index + 1, 1, index);
         });
       }
@@ -57,6 +63,36 @@ export default class PgMenu extends HTMLElement {
       e.stopPropagation();
       this.$items.classList.toggle('check', true);
     });
+  }
+
+  #isFocusable(index: number) {
+    const item = this.$items.children[index] as any;
+    return !!item && item.focusable !== false && !this.items[index].disabled;
+  }
+
+  #firstFocusable() {
+    for (let i = 0; i < this.items.length; i++) {
+      if (this.#isFocusable(i)) { return i; }
+    }
+    return -1;
+  }
+
+  #lastFocusable() {
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      if (this.#isFocusable(i)) { return i; }
+    }
+    return -1;
+  }
+
+  /**
+   * Focus is about to wrap past the first or last item.
+   * @returns false when a listener called preventDefault() to stop it.
+   */
+  #wrap(direction: 'up' | 'down') {
+    return this.dispatchEvent(new CustomEvent('wrap', {
+      detail: { direction },
+      cancelable: true,
+    }));
   }
 
   #focus(index, fallback, initIndex) {

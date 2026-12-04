@@ -31,6 +31,20 @@ this.$input.tokens = [
 ];
 ```
 
+## Keyboard
+
+The menu opens while typing a token, but focus stays in the textarea so typing continues uninterrupted.
+
+| Key | Focus in | Action |
+| --- | -------- | ------ |
+| `ArrowDown` | textarea | Move focus into the open menu. |
+| `Escape` | textarea | Close the menu. It stays closed for that token until the text changes. |
+| `ArrowUp` / `ArrowDown` | menu | Move between options. |
+| `ArrowUp` on the first option | menu | Return focus to the textarea. The menu stays open. |
+| `Enter` / `Space` | menu | Insert the option followed by a space, return focus to the textarea. |
+| `Escape` | menu | Close the menu and return focus to the textarea. |
+| Any character, `Backspace` | menu | Return focus to the textarea and apply the key there. |
+
 ## Methods
 
 ### `setOptions`

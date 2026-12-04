@@ -36,6 +36,25 @@ connectedCallback() {
 }
 ```
 
+## Events
+
+| Events     | Tested   | Description |
+| ---------- | -------- | ----------- |
+| select     |          | `event = { detail: { indexes, item } }` |
+| close      |          | `event = { detail: { depth } }` |
+| wrap       | &#x2705; | Focus is about to wrap. `ArrowUp` on the first item or `ArrowDown` on the last item. Cancelable, `event = { detail: { direction } }` where `direction` is `up` or `down`. |
+
+By default `ArrowUp` on the first item moves focus to the last item, and `ArrowDown` on the last item moves to the first. Call `preventDefault()` on `wrap` to keep focus where it is, for example to return focus to an input that opened the menu.
+
+```typescript
+this.$menu.addEventListener('wrap', (e: CustomEvent) => {
+  if (e.detail.direction === 'up') {
+    e.preventDefault();
+    this.$input.focus();
+  }
+});
+```
+
 ## CSS Variables
 
 | Variable | Default |
