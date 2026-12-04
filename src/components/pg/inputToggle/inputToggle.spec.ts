@@ -41,7 +41,7 @@ describe('pg-input-toggle', () => {
   it('should toggle on click and dispatch change', () => {
     const component = selectComponent<PgInputToggle>(PG_INPUT_TOGGLE);
     const { $button } = component;
-    const fn = jest.fn();
+    const fn = vi.fn();
     component.addEventListener('change', fn);
     $button.click();
     expect(component.value).toBe(true);
@@ -54,7 +54,7 @@ describe('pg-input-toggle', () => {
 
   it('should ignore clicks when read-only', () => {
     const component = selectComponent<PgInputToggle>(PG_INPUT_TOGGLE);
-    const fn = jest.fn();
+    const fn = vi.fn();
     component.addEventListener('change', fn);
     component.readOnly = true;
     component.$button.click();

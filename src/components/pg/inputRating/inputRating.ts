@@ -9,7 +9,7 @@ const PATH_STAR_OUTLINE = 'M12,15.39L8.24,17.66L9.23,13.38L5.91,10.5L10.29,10.13
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
-// normalizeBoolean passes "true" / "false" attribute strings through as-is.
+// @pictogrammers/element <= 0.0.87 normalizeBoolean passes "true" / "false" strings through.
 const isTrue = (value: any) => [true, 'true'].includes(value);
 
 @Component({

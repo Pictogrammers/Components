@@ -43,7 +43,7 @@ describe('pg-accordion-item', () => {
 
   it('should toggle on click and dispatch toggle', () => {
     const component = selectComponent<PgAccordionItem>(PG_ACCORDION_ITEM);
-    const fn = jest.fn();
+    const fn = vi.fn();
     component.addEventListener('toggle', fn);
     component.$header.click();
     expect(component.open).toBe(true);

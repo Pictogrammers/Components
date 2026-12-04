@@ -3,7 +3,7 @@ import { Component, Prop, Part, normalizeBoolean, normalizeString } from '@picto
 import template from './accordionItem.html';
 import style from './accordionItem.css';
 
-// normalizeBoolean passes "true" / "false" attribute strings through as-is.
+// @pictogrammers/element <= 0.0.87 normalizeBoolean passes "true" / "false" strings through.
 const isTrue = (value: any) => [true, 'true'].includes(value);
 
 @Component({

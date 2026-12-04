@@ -54,7 +54,7 @@ describe('pg-input-rating', () => {
 
   it('should select on click and dispatch change', () => {
     const component = selectComponent<PgInputRating>(PG_INPUT_RATING);
-    const fn = jest.fn();
+    const fn = vi.fn();
     component.addEventListener('change', fn);
     getStars(component)[3].click();
     expect(component.value).toBe(4);
@@ -74,7 +74,7 @@ describe('pg-input-rating', () => {
 
   it('should render half stars and ignore input when read-only', () => {
     const component = selectComponent<PgInputRating>(PG_INPUT_RATING);
-    const fn = jest.fn();
+    const fn = vi.fn();
     component.addEventListener('change', fn);
     component.readOnly = true;
     component.value = 3.5;

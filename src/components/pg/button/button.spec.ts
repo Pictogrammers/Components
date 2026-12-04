@@ -24,7 +24,8 @@ describe('pg-button', () => {
 
   it('should only expose known props', () => {
     const props = getProps(PG_BUTTON);
-    expect(props.length).toBe(5);
+    expect(props.length).toBe(6);
+    expect(props).toContain('variant');
     expect(props).toContain('active');
     expect(props).toContain('block');
     expect(props).toContain('start');

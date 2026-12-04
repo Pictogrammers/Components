@@ -1,6 +1,7 @@
 import { selectComponent, getProps } from '@pictogrammers/element';
 
 import './grid';
+import '../scroll/scroll';
 import PgGrid from './grid';
 
 const PG_GRID = 'pg-grid';

@@ -4,7 +4,7 @@ import PgAccordionItem from '../accordionItem/accordionItem';
 import template from './accordion.html';
 import style from './accordion.css';
 
-// normalizeBoolean passes "true" / "false" attribute strings through as-is.
+// @pictogrammers/element <= 0.0.87 normalizeBoolean passes "true" / "false" strings through.
 const isTrue = (value: any) => [true, 'true'].includes(value);
 
 const ACCORDION_ITEM = 'pg-accordion-item';

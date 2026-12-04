@@ -1,18 +1,22 @@
 {
   "compilerOptions": {
-    "module": "ES6",
+    "module": "ESNext",
     "target": "ES2023",
-    "lib": ["ES2023", "ES5", "ES6", "DOM"],
-    "moduleResolution": "node",
-    "baseUrl": "src",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "moduleResolution": "bundler",
+    "paths": {
+      "*": ["./src/*"]
+    },
     "sourceMap": true,
+    "strict": false,
     "strictNullChecks": true,
     "allowSyntheticDefaultImports": true,
     "outDir": "dist",
     "esModuleInterop": true,
+    "skipLibCheck": true,
     "types": [
       "node",
-      "jest"
+      "vitest/globals"
     ]
   },
   "include": [

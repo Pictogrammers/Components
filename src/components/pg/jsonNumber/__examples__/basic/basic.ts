@@ -1,6 +1,6 @@
-import { Component, Part, Prop } from '@pictogrammers/element';
+import { Component, Part } from '@pictogrammers/element';
 
-import PgJson from '../../jsonNumber';
+import PgJsonNumber from '../../jsonNumber';
 
 import template from './basic.html';
 
@@ -8,21 +8,16 @@ import template from './basic.html';
   selector: 'x-pg-json-number-basic',
   template
 })
-export default class XPgJsonBasic extends HTMLElement {
-  @Part() $json: PgJson;
+export default class XPgJsonNumberBasic extends HTMLElement {
+  @Part() $json: PgJsonNumber;
+  @Part() $output: HTMLSpanElement;
 
   connectedCallback() {
-    this.$json.value = {
-      users: [{
-        name: 'Dipper Pines',
-        age: 12,
-      }]
-    }; // Array or Object
-    this.$json.addEventListener('change', (e: any) => {
-      const { parent, key, path, value } = e.detail;
-      if (value !== parent[key]) {
-        parent[key] = value;
-      }
+    this.$json.key = 'age';
+    this.$json.value = 12;
+    this.$json.addEventListener('update', (e: any) => {
+      const { key, value } = e.detail;
+      this.$output.textContent = `${key}: ${value}`;
     });
   }
 }

@@ -5,7 +5,7 @@ import style from './badge.css';
 
 const variants = ['neutral', 'brand', 'info', 'success', 'warning', 'danger'];
 
-// normalizeBoolean passes "true" / "false" attribute strings through as-is.
+// @pictogrammers/element <= 0.0.87 normalizeBoolean passes "true" / "false" strings through.
 const isTrue = (value: any) => [true, 'true'].includes(value);
 
 @Component({

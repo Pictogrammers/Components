@@ -24,10 +24,11 @@ describe('pg-input-text', () => {
 
   it('should only expose known props', () => {
     const props = getProps(PG_INPUT_TEXT);
-    expect(props.length).toBe(3);
+    expect(props.length).toBe(4);
     expect(props).toContain('name');
     expect(props).toContain('value');
     expect(props).toContain('placeholder');
+    expect(props).toContain('readOnly');
   });
 
   it('should default value to empty', () => {

@@ -24,7 +24,10 @@ describe('pg-poco', () => {
 
   it('should only expose known props', () => {
     const props = getProps(PG_POCO);
-    expect(props.length).toBe(2);
+    expect(props.length).toBe(3);
+    expect(props).toContain('width');
+    expect(props).toContain('height');
+    expect(props).toContain('supressErrors');
   });
 
 });
