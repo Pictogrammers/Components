@@ -22,13 +22,36 @@ import '@pictogrammers/components/pgNodes';
 
 | Events      | Tested   | Description |
 | ----------- | -------- | ----------- |
-| change      |          | `{ detail: { index, item[, field] }` |
-| input       |          | `{ detail: { index, item[, field] }` |
+| change      |          | `{ detail: { type, id, ... } }`, see below |
+| input       |          | `{ detail: { type: 'arg', id, key, value } }` |
 | statechange |          | `{ detail: { nodeId, state }` |
+| debug       |          | A debug step ran. `{ detail: { nodeId, next, state } }`, `next` is the next node id or `null` |
+| pause       |          | `play()` stopped, `nodeId` is the next step. `{ detail: { nodeId, reason: 'breakpoint' \| 'pause' } }` |
+| end         |          | The debug run is over and debug mode is off. `{ detail: { reason: 'complete' \| 'error' \| 'stopped'[, nodeId] } }` |
+| error       |          | A step failed (handler threw, unknown node type, no handler, missing node). The node is outlined red until the next `debug()` / `stop()`. `{ detail: { nodeId, error } }` |
+
+`change` types:
+
+- `transform` &mdash; `{ id, x, y, width, height, gesture, final }` for every node moved or resized. `gesture` is `move`, `resize`, `key` (arrow keys) or `history` (undo / redo).
+- `arg` &mdash; `{ id, key, value }` a field value changed.
+- `breakpoint` &mdash; `{ id, breakpoint }` the breakpoint circle on a node header was toggled.
+
+### Breakpoints
+
+Click the circle on a node header to toggle a breakpoint (gray off, green on). It is saved on the item as `breakpoint: true`. `play()` stops before running a node with a breakpoint, leaving it as the next debug step; call `play()` again to continue.
 
 ## Methods
 
-| Method | Tested
+| Method | Description |
+| ------ | ----------- |
+| `debug(nodeId = 0)` | Start a debug run at a node (the entry by default). The next step is outlined green. |
+| `debugNext()` | Run one step. While an async step is running, calls return that same step. |
+| `play()` | Run steps until the run ends, a breakpoint is reached, or `pause()`. |
+| `pause()` | Stop `play()` after the step that is running. |
+| `stop()` | End the run and leave debug mode. A step still running is ignored when it finishes. |
+| `restart()` | Clear `state` and start a new run at the entry. |
+
+A run ends by itself when no steps are left or a step fails. `debug()`, `restart()`, `stop()` and loading `json` start over cleanly; a slow step from an earlier run never affects the new one.
 
 ## CSS Variables
 
@@ -116,6 +139,51 @@ this.$script.nodes.push({
   },
 });
 ```
+
+#### Arg values and editor config
+
+- `value` on an arg is the default for new nodes. Without a `value` (on the item or the arg) the editor keeps its own default.
+- Any other keys on an arg are passed to the editor, ex: `options` for `Enum` or `min`, `max`, `step` for `Range`.
+
+```typescript
+args: [{
+  key: 'level',
+  label: 'Level',
+  editor: 'Range',
+  value: 5,
+  min: 0,
+  max: 10,
+  step: 1,
+}, {
+  key: 'mode',
+  label: 'Mode',
+  editor: 'Enum',
+  value: 'normal',
+  options: [
+    { value: 'easy', label: 'Easy' },
+    { value: 'normal', label: 'Normal' },
+  ],
+}]
+```
+
+#### String args
+
+String args can read state with `${state.get('key')}`, ex: `Health is ${state.get('health')}`. Only that form is replaced. Args are data, so nothing else in them is evaluated and backslashes are kept as typed.
+
+### Keyboard
+
+Shortcuts apply while the canvas has focus (clicking it or a node gives it focus). They never act while typing in a field.
+
+| Key | Action |
+| --- | ------ |
+| `Ctrl` / `⌘` + `Z` | Undo (move, resize, delete, paste, add) |
+| `Ctrl` / `⌘` + `Shift` + `Z`, `Ctrl` + `Y` | Redo |
+| `Ctrl` / `⌘` + `C` / `V` | Copy / paste selected nodes |
+| `Delete` | Delete selected nodes |
+| Arrow keys | Move selected nodes |
+| `Escape` | Clear the selection |
+
+`Shift` or `Ctrl` + click a node header adds or removes it from the selection.
 
 ### Items
 

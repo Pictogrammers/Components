@@ -8,6 +8,7 @@ import PgNodeEditorNumber from 'components/pg/nodeEditorNumber/nodeEditorNumber'
 import PgInputSelect from 'components/pg/inputSelect/inputSelect';
 import PgNodeEditorTextArray from 'components/pg/nodeEditorTextArray/nodeEditorTextArray';
 import PgNodeEditorLink from 'components/pg/nodeEditorLink/nodeEditorLink';
+import PgNodeEditorEnum from 'components/pg/nodeEditorEnum/nodeEditorEnum';
 import { KeyStore } from './keystore';
 
 @Component({
@@ -19,15 +20,19 @@ export default class XPgNodesBasic extends HTMLElement {
   @Part() $script: PgNodes;
   @Part() $state: HTMLPreElement;
   @Part() $log: HTMLPreElement;
+  @Part() $value1: HTMLSpanElement;
+  @Part() $value2: HTMLSpanElement;
 
   @Part() $files: PgInputSelect;
   @Part() $save: HTMLButtonElement;
   @Part() $open: HTMLButtonElement;
+  @Part() $delete: HTMLButtonElement;
   @Part() $new: HTMLButtonElement;
 
   @Part() $debug: HTMLButtonElement;
   @Part() $debugNext: HTMLButtonElement;
   @Part() $play: HTMLButtonElement;
+  @Part() $pause: HTMLButtonElement;
   @Part() $restart: HTMLButtonElement;
   @Part() $fullscreen: HTMLButtonElement;
 
@@ -38,8 +43,6 @@ export default class XPgNodesBasic extends HTMLElement {
   #state = new KeyStore();
 
   connectedCallback() {
-    // State
-    this.#state.add({ name: '' });
     // Wire up script
     this.$script.state = this.#state;
     this.$script.globals.push([
@@ -54,6 +57,7 @@ export default class XPgNodesBasic extends HTMLElement {
     this.$script.editors.push(PgNodeEditorRange);
     this.$script.editors.push(PgNodeEditorTextArray);
     this.$script.editors.push(PgNodeEditorLink);
+    this.$script.editors.push(PgNodeEditorEnum);
     // Node type registry
     this.$script.nodes.push({
       name: 'stateHas',
@@ -94,10 +98,9 @@ export default class XPgNodesBasic extends HTMLElement {
         key: 'then',
         label: 'Then',
       }],
-      handler: ({ state, key, node, then, value }: any) => {
+      handler: ({ state, key, then, value }: any) => {
         const current = parseFloat(state.get(key) ?? 0);
         state.set(key, current + value);
-        state.delete('$state');
         return then;
       },
     }, {
@@ -133,13 +136,63 @@ export default class XPgNodesBasic extends HTMLElement {
         key: 'then',
         label: 'Then',
       }],
-      handler: ({ state, then, value }: any) => {
-        if (!state.has('$state')) {
-          throw new Error('Missing get before set');
-        }
-        const key = state.get('$state');
+      handler: ({ state, key, then, value }: any) => {
         state.set(key, value);
-        state.delete('$state');
+        return then;
+      },
+    }, {
+      // Extra arg keys (min / max / step, options) are passed to the editor
+      name: 'stateSetLevel',
+      label: 'Set Level',
+      width: 10,
+      args: [{
+        key: 'key',
+        label: 'Key',
+        editor: 'Text',
+        value: '',
+      }, {
+        key: 'value',
+        label: 'Level',
+        editor: 'Range',
+        value: 5,
+        min: 0,
+        max: 10,
+        step: 1,
+      }],
+      nodes: [{
+        key: 'then',
+        label: 'Then',
+      }],
+      handler: ({ state, key, then, value }: any) => {
+        state.set(key, value);
+        return then;
+      },
+    }, {
+      name: 'stateSetMode',
+      label: 'Set Mode',
+      width: 10,
+      args: [{
+        key: 'key',
+        label: 'Key',
+        editor: 'Text',
+        value: '',
+      }, {
+        key: 'value',
+        label: 'Mode',
+        editor: 'Enum',
+        value: 'normal',
+        options: [
+          { value: 'easy', label: 'Easy' },
+          { value: 'normal', label: 'Normal' },
+          { value: 'hard', label: 'Hard' },
+        ],
+      }],
+      nodes: [{
+        key: 'then',
+        label: 'Then',
+      }],
+      handler: ({ state, key, then, value }: any) => {
+        state.set(key, value);
         return then;
       },
     }, {
@@ -164,12 +217,9 @@ export default class XPgNodesBasic extends HTMLElement {
         key: 'f',
         label: 'False',
       }],
-      handler: ({ state, t, f, value }: any) => {
-        if (!state.has('$state')) {
-          throw new Error('Missing get before equals');
-        }
-        const key = state.get('$state');
-        if (state.get(key) === String(value)) {
+      handler: ({ state, key, t, f, value }: any) => {
+        // Text values are strings, Add stores numbers; compare as text
+        if (state.has(key) && String(state.get(key)) === String(value)) {
           return t;
         } else {
           return f;
@@ -197,11 +247,7 @@ export default class XPgNodesBasic extends HTMLElement {
         key: 'f',
         label: 'False',
       }],
-      handler: ({ state, t, f, value }: any) => {
-        if (!state.has('$state')) {
-          throw new Error('Missing get before lessThan');
-        }
-        const key = state.get('$state');
+      handler: ({ state, key, t, f, value }: any) => {
         if (parseFloat(state.get(key)) < value) {
           return t;
         } else {
@@ -230,11 +276,7 @@ export default class XPgNodesBasic extends HTMLElement {
         key: 'f',
         label: 'False',
       }],
-      handler: ({ state, t, f, value }: any) => {
-        if (!state.has('$state')) {
-          throw new Error('Missing get before lessThanOrEqual');
-        }
-        const key = state.get('$state');
+      handler: ({ state, key, t, f, value }: any) => {
         if (parseFloat(state.get(key)) <= value) {
           return t;
         } else {
@@ -263,11 +305,7 @@ export default class XPgNodesBasic extends HTMLElement {
         key: 'f',
         label: 'False',
       }],
-      handler: ({ state, t, f, value }: any) => {
-        if (!state.has('$state')) {
-          throw new Error('Missing get before greaterThan');
-        }
-        const key = state.get('$state');
+      handler: ({ state, key, t, f, value }: any) => {
         if (parseFloat(state.get(key)) > value) {
           return t;
         } else {
@@ -296,11 +334,7 @@ export default class XPgNodesBasic extends HTMLElement {
         key: 'f',
         label: 'False',
       }],
-      handler: ({ state, t, f, value }: any) => {
-        if (!state.has('$state')) {
-          throw new Error('Missing get before greaterThanOrEqual');
-        }
-        const key = state.get('$state');
+      handler: ({ state, key, t, f, value }: any) => {
         if (parseFloat(state.get(key)) >= value) {
           return t;
         } else {
@@ -396,16 +430,9 @@ export default class XPgNodesBasic extends HTMLElement {
         key: 'f',
         label: 'False',
       }],
-      handler: ({ state, t, f }: any) => {
-        if (!state.has('$state')) {
-          throw new Error('Missing get before isTrue');
-        }
-        const key = state.get('$state');
-        if (state.has(key) && state.get(key) === true) {
-          return t;
-        } else {
-          return f;
-        }
+      handler: ({ state, key, t, f }: any) => {
+        // Set stores text, so "true" counts as true
+        return [true, 'true'].includes(state.get(key)) ? t : f;
       },
     }, {
       name: 'isFalse',
@@ -424,16 +451,9 @@ export default class XPgNodesBasic extends HTMLElement {
         key: 'f',
         label: 'False',
       }],
-      handler: ({ state, t, f }: any) => {
-        if (!state.has('$state')) {
-          throw new Error('Missing get before isFalse');
-        }
-        const key = state.get('$state');
-        if (state.has(key) && state.get(key) === true) {
-          return t;
-        } else {
-          return f;
-        }
+      handler: ({ state, key, t, f }: any) => {
+        // Was a copy of Is True; true branch when the value is false
+        return [false, 'false'].includes(state.get(key)) ? t : f;
       },
     }, {
       name: 'random',
@@ -633,11 +653,14 @@ export default class XPgNodesBasic extends HTMLElement {
       },
     });
     this.$script.addEventListener('debug', this.#handleDebug.bind(this));
+    this.$script.addEventListener('error', this.#handleError.bind(this));
+    this.$delete.addEventListener('click', this.#handleDelete.bind(this));
     this.$script.addEventListener('change', this.#handleChange.bind(this));
     this.$script.addEventListener('input', this.#handleInput.bind(this));
     this.$debug.addEventListener('click', this.#handleButtonDebug.bind(this));
     this.$debugNext.addEventListener('click', this.#handleDebugNext.bind(this));
     this.$play.addEventListener('click', this.#handlePlay.bind(this));
+    this.$pause.addEventListener('click', () => this.$script.pause());
     this.$restart.addEventListener('click', this.#handleRestart.bind(this));
     this.$save.addEventListener('click', this.#handleSave.bind(this));
     this.$open.addEventListener('click', this.#handleOpen.bind(this));
@@ -647,19 +670,33 @@ export default class XPgNodesBasic extends HTMLElement {
     this.#initFiles();
   }
 
-  #handleChange(_e: CustomEvent) {}
+  #handleChange(e: CustomEvent) {
+    this.$value1.textContent = JSON.stringify(e.detail);
+  }
 
-  #handleInput(_e: CustomEvent) {}
+  #handleInput(e: CustomEvent) {
+    this.$value2.textContent = JSON.stringify(e.detail);
+  }
 
   #handleButtonDebug(_e: CustomEvent) {
     this.$script.debug();
   }
 
-  #handleDebug(e: any) {
-    const { state } = e.detail;
-    this.$state.replaceChildren(Array.from(state).map((args: string[]) => {
-      return `${args[0]} = ${args[1]}`;
+  #handleDebug(_e: any) {
+    this.#renderState();
+  }
+
+  #renderState() {
+    this.$state.replaceChildren(Array.from(this.$script.state).map((args: any[]) => {
+      return `${args[0]} = ${JSON.stringify(args[1])}`;
     }).join('\n'));
+  }
+
+  // Handlers throw for invalid scripts; show where instead of stopping silently.
+  #handleError(e: any) {
+    const { nodeId, error } = e.detail;
+    const where = nodeId === undefined ? '' : ` (node ${nodeId})`;
+    this.$log.appendChild(document.createTextNode(`Error${where}: ${error?.message ?? error}\n`));
   }
 
   #handleDebugNext(_e: CustomEvent) {
@@ -672,6 +709,8 @@ export default class XPgNodesBasic extends HTMLElement {
 
   #handleRestart(_e: CustomEvent) {
     this.$script.restart();
+    this.$log.replaceChildren();
+    this.#renderState();
   }
 
   #initFiles() {
@@ -721,16 +760,36 @@ export default class XPgNodesBasic extends HTMLElement {
   }
 
   #handleOpen(e: CustomEvent) {
-    this.$script.json = this.$files.value;
+    this.#load(this.$files.value);
   }
 
   #handleNew(e: CustomEvent) {
-    this.$script.json = '[{"id":0,"x":2,"y":2,"width":12,"height":4,"args":{"description":"New script"},"nodes":{"then":[]}}]'
+    this.#load('[{"id":0,"x":2,"y":2,"width":12,"height":4,"args":{"description":"New script"},"nodes":{"then":[]}}]');
   }
 
   #handleFilesChange(e: CustomEvent) {
     this.$files.value = e.detail.value;
-    this.$script.json = e.detail.value;
+    this.#load(e.detail.value);
+  }
+
+  // Loading a script starts from a clean state, log, and state panel.
+  #load(json: string) {
+    if (!json) return;
+    this.$script.json = json;
+    this.$script.state.clear();
+    this.$log.replaceChildren();
+    this.#renderState();
+  }
+
+  // Removes the selected saved script.
+  #handleDelete(_e: CustomEvent) {
+    const list = this.store.get('list');
+    const index = list.indexOf(this.$files.value);
+    if (index === -1) return;
+    list.splice(index, 1);
+    this.store.set('list', list);
+    this.$files.options.splice(index, 1);
+    this.$files.value = list[0] ?? '';
   }
 
   #handleFullscreen() {

@@ -19,60 +19,97 @@ export default class PgNodeEditorRange extends HTMLElement {
   @Prop() max: number = 100;
   @Prop() step: number = 1;
 
-  @Part() $label: HTMLLabelElement;
-  @Part() $min: HTMLInputElement;
-  @Part() $max: HTMLInputElement;
+  @Part() $label: HTMLSpanElement;
+  @Part() $range: HTMLInputElement;
+  @Part() $number: HTMLInputElement;
+  @Part() $decrement: HTMLButtonElement;
+  @Part() $increment: HTMLButtonElement;
+
+  #initialized = false;
 
   connectedCallback() {
-    this.$min.addEventListener('change', (e: any) => {
+    if (this.#initialized) return;
+    this.#initialized = true;
+    // Native input/change events are composed; keep them inside and emit
+    // { detail: { value } } like the other editors.
+    this.$range.addEventListener('input', (e) => {
       e.stopPropagation();
-      this.dispatchEvent(new CustomEvent('change', {
-        detail: {
-          value: Number(this.$min.value),
-        }
-      }));
+      this.#set(this.$range.valueAsNumber, 'input');
     });
-    this.$min.addEventListener('input', (e: any) => {
+    this.$range.addEventListener('change', (e) => {
       e.stopPropagation();
-      this.dispatchEvent(new CustomEvent('input', {
-        detail: {
-          value: Number(this.$min.value),
-        }
-      }));
+      this.#emit('change');
     });
-    this.$max.addEventListener('change', (e: any) => {
+    this.$number.addEventListener('input', (e) => {
       e.stopPropagation();
-      this.dispatchEvent(new CustomEvent('change', {
-        detail: {
-          value: Number(this.$max.value),
-        }
-      }));
+      // Partial entries ("", "-") are left alone until they parse.
+      const value = this.$number.valueAsNumber;
+      if (Number.isNaN(value)) return;
+      this.#set(value, 'input', false);
     });
-    this.$max.addEventListener('input', (e: any) => {
+    this.$number.addEventListener('change', (e) => {
       e.stopPropagation();
-      this.dispatchEvent(new CustomEvent('input', {
-        detail: {
-          value: Number(this.$max.value),
-        }
-      }));
+      const value = this.$number.valueAsNumber;
+      this.#set(Number.isNaN(value) ? this.value : value, 'change');
     });
+    this.$decrement.addEventListener('click', () => {
+      this.#set(this.value - this.step, 'change');
+    });
+    this.$increment.addEventListener('click', () => {
+      this.#set(this.value + this.step, 'change');
+    });
+  }
+
+  // Clamp to min/max and snap to the step grid that starts at min.
+  #normalize(value: number): number {
+    const { min, max } = this;
+    const step = this.step > 0 ? this.step : 1;
+    const decimals = (`${step}`.split('.')[1] ?? '').length;
+    const snapped = Math.round((value - min) / step) * step + min;
+    const clamped = Math.min(Math.max(snapped, min), max);
+    return Number(clamped.toFixed(decimals));
+  }
+
+  #set(value: number, type: 'input' | 'change', syncNumber = true) {
+    this.value = this.#normalize(value);
+    this.$range.value = `${this.value}`;
+    if (syncNumber) {
+      this.$number.value = `${this.value}`;
+    }
+    this.#emit(type);
+  }
+
+  #emit(type: 'input' | 'change') {
+    this.dispatchEvent(new CustomEvent(type, {
+      detail: {
+        value: this.value,
+      }
+    }));
+  }
+
+  #syncButtons() {
+    this.$decrement.disabled = this.value <= this.min;
+    this.$increment.disabled = this.value >= this.max;
   }
 
   render(changes: any) {
     if (changes.label) {
       this.$label.textContent = this.label;
     }
-    if (changes.value) {
-      this.$min.value = String(this.value);
+    if (changes.min || changes.max || changes.step) {
+      for (const $input of [this.$range, this.$number]) {
+        $input.min = `${this.min}`;
+        $input.max = `${this.max}`;
+        $input.step = `${this.step}`;
+      }
     }
-    if (changes.min) {
-      this.$min.min = String(this.min);
-    }
-    if (changes.max) {
-      this.$min.max = String(this.max);
-    }
-    if (changes.step) {
-      this.$min.step = String(this.step);
+    if (changes.value || changes.min || changes.max || changes.step) {
+      this.$range.value = `${this.value}`;
+      // Don't rewrite the text while the user is typing in it
+      if (this.shadowRoot?.activeElement !== this.$number) {
+        this.$number.value = `${this.value}`;
+      }
+      this.#syncButtons();
     }
   }
 
@@ -81,6 +118,6 @@ export default class PgNodeEditorRange extends HTMLElement {
   }
 
   focus() {
-    this.$min.focus();
+    this.$range.focus();
   }
 }

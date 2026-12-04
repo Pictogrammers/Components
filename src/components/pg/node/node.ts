@@ -24,12 +24,18 @@ export default class PgNode extends HTMLElement {
   @Prop() fields: any = [];
   @Prop() outputs: any = [];
   @Prop() debug: boolean = false;
+  // The debug run stopped here with an error
+  @Prop() failed: boolean = false;
+  // Pause play() before running this node
+  @Prop() breakpoint: boolean = false;
   @Prop() editors: any = [];
 
   @Part() $node: HTMLDivElement;
   @Part() $items: HTMLDivElement;
   @Part() $outputs: HTMLDivElement;
   @Part() $header: HTMLDivElement;
+  @Part() $label: HTMLSpanElement;
+  @Part() $breakpoint: HTMLButtonElement;
 
   connectedCallback() {
     // The height synced from the item (a persisted resize) is recomputed
@@ -91,7 +97,19 @@ export default class PgNode extends HTMLElement {
     if (requestedHeight > this.height) {
       this.height = requestedHeight;
     }
+    this.$breakpoint.addEventListener('click', () => {
+      this.breakpoint = !this.breakpoint;
+      this.dispatchEvent(new CustomEvent('breakpoint', {
+        detail: {
+          nodeId: this.itemId,
+          breakpoint: this.breakpoint,
+        }
+      }));
+    });
     this.$node.addEventListener('pointerover', this.#handlePointerOver.bind(this));
+    // Leaving the node or its resize overlay (a shadow child) hides the handles.
+    // Pointer capture keeps this from firing mid-drag.
+    this.addEventListener('pointerleave', this.#handlePointerOut.bind(this));
     this.$node.addEventListener('animationend', (e: AnimationEvent) => {
       if (e.animationName === 'pg-node-pulse') {
         this.$node.classList.remove('pulse');
@@ -164,7 +182,10 @@ export default class PgNode extends HTMLElement {
       });
     }
     if (changes.label) {
-      this.$header.textContent = this.label;
+      this.$label.textContent = this.label;
+    }
+    if (changes.breakpoint) {
+      this.$breakpoint.setAttribute('aria-pressed', `${this.breakpoint === true}`);
     }
     if (changes.x) {
       this.style.setProperty('left', `${this.x}rem`);
@@ -180,6 +201,9 @@ export default class PgNode extends HTMLElement {
     }
     if (changes.debug) {
       this.$node.classList.toggle('debug', this.debug);
+    }
+    if (changes.failed) {
+      this.$node.classList.toggle('failed', this.failed);
     }
     if (this.#resizeElement) {
       if (changes.x) this.#resizeElement.x = this.x;
@@ -202,12 +226,12 @@ export default class PgNode extends HTMLElement {
   #handlePointerOver(_e: any) {
     if (this.#resizeElement) {
       this.#resizeElement.style.visibility = 'visible';
+      this.$node.classList.toggle('resize', true);
       return;
     }
     // @ts-ignore
     this.$node.style.anchorName = ANCHOR_NAME;
     const ele = document.createElement('pg-node-resize') as PgNodeResize;
-    ele.addEventListener('pointerout', this.#handlePointerOut.bind(this));
     ele.style.setProperty('position-anchor', ANCHOR_NAME);
     ele.x = this.x;
     ele.y = this.y;
@@ -216,7 +240,7 @@ export default class PgNode extends HTMLElement {
     ele.minHeight = this.getMinHeight();
     ele.minWidth = this.getMinWidth();
     ele.addEventListener('change', (e: any) => {
-      const { x, y, width, height } = e.detail;
+      const { x, y, width, height, final } = e.detail;
       this.x = x;
       this.y = y;
       this.width = width;
@@ -225,7 +249,7 @@ export default class PgNode extends HTMLElement {
       ele.y = y;
       ele.width = width;
       ele.height = height;
-      this.dispatchEvent(new CustomEvent('change', { detail: { type: 'transform', x, y, width, height } }));
+      this.dispatchEvent(new CustomEvent('change', { detail: { type: 'transform', gesture: 'resize', x, y, width, height, final } }));
     });
     ele.addEventListener('dragstart', () => {
       this.dispatchEvent(new CustomEvent('nodedragstart', { detail: { nodeId: this.itemId } }));
@@ -241,7 +265,7 @@ export default class PgNode extends HTMLElement {
       this.x += dx;
       this.y += dy;
       this.dispatchEvent(new CustomEvent('change', {
-        detail: { type: 'transform', x: this.x, y: this.y, width: this.width, height: this.height, final: true },
+        detail: { type: 'transform', gesture: 'move', x: this.x, y: this.y, width: this.width, height: this.height, final: true },
       }));
     });
     ele.addEventListener('select', this.#handleSelect.bind(this));

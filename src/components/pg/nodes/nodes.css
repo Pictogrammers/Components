@@ -14,6 +14,15 @@
   user-select: none;
 }
 
+/* Focusable so keyboard shortcuts only apply while the canvas has focus */
+[part=grid]:focus {
+  outline: none;
+}
+[part=grid]:focus-visible {
+  outline: 1px solid #248BE5;
+  outline-offset: -1px;
+}
+
 [part=grid].debug {
   background-image: linear-gradient(rgba(74, 222, 128, 0.2) 1px, transparent 1px), linear-gradient(90deg, rgba(74, 222, 128, 0.2) 1px, transparent 1px);
 }

@@ -81,10 +81,11 @@ export default class PgNodeResize extends HTMLElement {
           this.emit(...this.#compute(startX, startY, startWidth, startHeight, dx, dy, wDir, hDir));
         },
         end: (dx, dy, complete) => {
+          // final marks the end of the gesture (one undo entry per resize)
           if (complete) {
-            this.emit(...this.#compute(startX, startY, startWidth, startHeight, dx, dy, wDir, hDir));
+            this.emit(...this.#compute(startX, startY, startWidth, startHeight, dx, dy, wDir, hDir), true);
           } else {
-            this.emit(startX, startY, startWidth, startHeight);
+            this.emit(startX, startY, startWidth, startHeight, true);
           }
           source.classList.toggle('stop', false);
           this.classList.toggle('preview', false);
@@ -148,9 +149,9 @@ export default class PgNodeResize extends HTMLElement {
     return [newX, newY, newWidth, newHeight];
   }
 
-  emit(x: number, y: number, width: number, height: number) {
+  emit(x: number, y: number, width: number, height: number, final: boolean = false) {
     this.dispatchEvent(new CustomEvent('change', {
-      detail: { x, y, width, height },
+      detail: { x, y, width, height, final },
     }));
   }
 }

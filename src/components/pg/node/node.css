@@ -7,12 +7,56 @@
 }
 
 [part=header] {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
   font-size: 0.75rem;
   line-height: 1.375rem;
   padding-inline: 0.5rem;
   padding-block: 0 0.125rem;
   background-color: #181818;
   color: rgba(255, 255, 255, 0.9);
+}
+
+[part=label] {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Breakpoint toggle: gray when off, neon green (debug color) when on.
+   Stacked above the resize overlay's header drag strip so it stays clickable. */
+[part=breakpoint] {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 auto;
+  width: 0.75rem;
+  height: 0.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background-color: #5A5A5A;
+  cursor: pointer;
+}
+
+[part=breakpoint]:hover {
+  background-color: #7A7A7A;
+}
+
+[part=breakpoint][aria-pressed=true] {
+  background-color: #4ade80;
+  box-shadow: 0 0 0.375rem rgba(74, 222, 128, 0.75);
+}
+
+[part=breakpoint][aria-pressed=true]:hover {
+  background-color: #6ee79a;
+}
+
+[part=breakpoint]:focus-visible {
+  outline: 1px solid #248BE5;
+  outline-offset: 1px;
 }
 
 [part=node] {
@@ -63,4 +107,16 @@
 
 [part=node].debug [part=header] {
   color: #4ade80;
+}
+
+/* The debug run stopped on this node with an error */
+[part=node].failed {
+  border-color: #f87171;
+  box-shadow: 0 0 0.5rem rgba(248, 113, 113, 0.75);
+  outline: 1px solid #1a1d2e;
+  outline-offset: 0;
+}
+
+[part=node].failed [part=header] {
+  color: #f87171;
 }

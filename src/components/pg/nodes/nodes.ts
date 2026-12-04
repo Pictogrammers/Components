@@ -11,13 +11,37 @@ import style from './nodes.css';
 import PgMenuDivider from '../menuDivider/menuDivider';
 
 type NodeState = { x: number; y: number; width: number; height: number };
-type UndoTransform = { type: 'transform'; nodeId: number; before: NodeState; after: NodeState };
+// kind: what produced it. open: the gesture is still running, so later
+// updates of the same kind merge into it (resize snaps, held arrow keys).
+type TransformKind = 'resize' | 'move' | 'key';
+type UndoTransform = { type: 'transform'; nodeId: number; before: NodeState; after: NodeState; kind: TransformKind; open: boolean };
 type UndoMultiTransform = { type: 'multi-transform'; transforms: Array<{ nodeId: number; before: NodeState; after: NodeState }> };
 // incoming = connections from surviving nodes into a deleted node; recorded so
 // undo can restore them (the connector strips them from the model on removal).
 type DeleteEntry = { item: any; index: number; incoming: Array<{ id: number; key: string; index: number }> };
 type UndoDelete = { type: 'delete'; entries: DeleteEntry[] };
-type UndoItem = UndoTransform | UndoMultiTransform | UndoDelete;
+// Added nodes (paste, create). entries are captured when the add is undone so
+// redo can restore the nodes and any connections made into them.
+type UndoAdd = { type: 'add'; ids: number[]; entries: DeleteEntry[] };
+type UndoItem = UndoTransform | UndoMultiTransform | UndoDelete | UndoAdd;
+
+// `${state.get('key')}` inside a string arg is replaced by the state value.
+// Args are data loaded from saved scripts, so nothing else is evaluated:
+// backslashes, backticks, and any other ${...} pass through unchanged.
+const STATE_GET = /\$\{\s*state\.get\(\s*(['"])(.*?)\1\s*\)\s*\}/g;
+function interpolateState(value: string, state: Map<string, any>): string {
+  return value.replace(STATE_GET, (_match, _quote, key) => `${state.get(key)}`);
+}
+
+function sameState(a: NodeState, b: NodeState): boolean {
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
+// Text fields own their keys (and their focus) inside nested shadow roots.
+function isEditable(target: EventTarget | undefined): boolean {
+  return target instanceof HTMLElement
+    && (target.isContentEditable || /^(input|textarea|select)$/i.test(target.tagName));
+}
 
 @Component({
   selector: 'pg-nodes',
@@ -66,16 +90,23 @@ export default class PgNodes extends HTMLElement {
   // Node selection mode (Link editor): non-null while the overlay is up.
   #selectionCallback: ((nodeId: number) => void) | null = null;
 
-  // connectedCallback runs again if the element is reparented; listeners on
-  // document must follow the connected state while everything else (connector,
-  // shadow DOM listeners, forEach) must only ever be set up once.
+  // connectedCallback runs again if the element is reparented; the connector,
+  // listeners, and forEach must only ever be set up once.
   #initialized: boolean = false;
-  #keydownListener = (e: KeyboardEvent) => this.#handleKeyDown(e);
 
   connectedCallback() {
-    document.addEventListener('keydown', this.#keydownListener);
     if (this.#initialized) return;
     this.#initialized = true;
+
+    // Shortcuts only apply while focus is inside the canvas, never page-wide.
+    this.addEventListener('keydown', this.#handleKeyDown.bind(this));
+    // Node headers call preventDefault() on pointerdown (drag), which stops the
+    // browser from moving focus, so take it explicitly. Fields keep theirs.
+    this.$grid.addEventListener('pointerdown', (e: PointerEvent) => {
+      if (!isEditable(e.composedPath()[0])) {
+        this.#focusGrid();
+      }
+    }, true);
 
     const connector = new NodeConnector(this.$svg);
     connector.bridgeColor = '#0a0c14';
@@ -239,12 +270,15 @@ export default class PgNodes extends HTMLElement {
           items: nodeMenuItems,
           filter: true,
         });
+        // The menu had focus; give it back so shortcuts keep working.
+        this.#focusGrid();
         if (!result) { return; }
         if (result.value === '__paste__') {
           this.#pasteClipboard();
           return;
         }
-        this.#createNode(result.value, x, y);
+        const item = this.#createNode(result.value, x, y);
+        if (item) this.#pushAdd([item.id]);
       } else {
         // Right-clicks land on connector paths and pin circles too; only
         // elements created by the forEach carry an itemId.
@@ -265,11 +299,10 @@ export default class PgNodes extends HTMLElement {
           items: [
             { label: 'Copy', value: 'copyNode', type: PgMenuItem },
             { type: PgMenuDivider },
-            { label: 'Enable Breakpoint', value: 'breakpoint', type: PgMenuItem },
-            { type: PgMenuDivider },
             { label: 'Delete Node', value: 'deleteNode', type: PgMenuItem },
           ],
         });
+        this.#focusGrid();
         if (result?.value === 'copyNode') {
           this.#copySelected();
         } else if (result?.value === 'deleteNode') {
@@ -309,12 +342,19 @@ export default class PgNodes extends HTMLElement {
               $item.width = $item.getMinWidth();
             }
             if (nodeType.args) {
-              $item.fields = nodeType.args.map((arg: any) => ({
-                label: arg.label,
-                value: item.args?.[arg.key] ?? '',
-                itemKey: arg.key, // use itemKey, key is reserved
-                type: arg.editor,
-              }));
+              $item.fields = nodeType.args.map((arg: any) => {
+                // Extra arg keys are editor config, ex: options (Enum), min/max/step (Range)
+                const { key, label, editor, value: defaultValue, ...config } = arg;
+                const value = item.args?.[key] ?? defaultValue;
+                return {
+                  ...config,
+                  label,
+                  // No value at all: leave the editor's own typed default
+                  ...(value !== undefined && { value }),
+                  itemKey: key, // use itemKey, key is reserved
+                  type: editor,
+                };
+              });
             }
             if (nodeType.nodes) {
               $item.outputs = nodeType.nodes;
@@ -332,6 +372,7 @@ export default class PgNodes extends HTMLElement {
         $item.addEventListener('registernodeoutput', this.#registerNodeOutput.bind(this));
         $item.addEventListener('nodepulse', this.#handleNodePulse.bind(this));
         $item.addEventListener('nodeselection', this.#handleNodeSelection.bind(this));
+        $item.addEventListener('breakpoint', this.#handleBreakpoint.bind(this));
         $item.addEventListener('select', this.#handleSelect.bind(this));
         $item.addEventListener('change', this.#handleChange.bind(this));
         $item.addEventListener('nodedragstart', this.#handleNodeDragStart.bind(this));
@@ -393,8 +434,8 @@ export default class PgNodes extends HTMLElement {
     });
   }
 
-  disconnectedCallback() {
-    document.removeEventListener('keydown', this.#keydownListener);
+  #focusGrid() {
+    this.$grid.focus({ preventScroll: true });
   }
 
   getNodeById(nodeId: number): PgNode {
@@ -423,9 +464,7 @@ export default class PgNodes extends HTMLElement {
 
     // Never hijack keys while the user is typing in a field (the editors live
     // in nested shadow roots, so composedPath is needed to see the real target).
-    const target = e.composedPath()[0];
-    if (target instanceof HTMLElement
-      && (target.isContentEditable || /^(input|textarea|select)$/i.test(target.tagName))) {
+    if (isEditable(e.composedPath()[0])) {
       return;
     }
 
@@ -541,6 +580,7 @@ export default class PgNodes extends HTMLElement {
       items: this.#nodeTypeMenuItems(),
       filter: true,
     });
+    this.#focusGrid();
     if (!result) return;
     // Offset one cell up so the new node's input pin lines up with the cursor.
     const item = this.#createNode(
@@ -550,15 +590,17 @@ export default class PgNodes extends HTMLElement {
     );
     if (!item) return;
     const source = this.items.find((i: any) => i.id === sourceId);
-    if (!source) return; // source deleted while the menu was open
-    const nodes = source.nodes ?? (source.nodes = {});
-    const targets = Array.isArray(nodes[sourceKey])
-      ? nodes[sourceKey]
-      : (nodes[sourceKey] = []);
-    if (!targets.includes(item.id)) {
-      targets.push(item.id);
+    if (source) { // source may be deleted while the menu was open
+      const nodes = source.nodes ?? (source.nodes = {});
+      const targets = Array.isArray(nodes[sourceKey])
+        ? nodes[sourceKey]
+        : (nodes[sourceKey] = []);
+      if (!targets.includes(item.id)) {
+        targets.push(item.id);
+      }
+      // The reconnect pass scheduled by the new node's connect callback draws it.
     }
-    // The reconnect pass scheduled by the new node's connect callback draws it.
+    this.#pushAdd([item.id]);
   }
 
   #registerNodeOutput(e: any) {
@@ -573,6 +615,25 @@ export default class PgNodes extends HTMLElement {
       throw new Error(`<pg-nodes> nodepulse: node ${e.detail.id} does not exist.`);
     }
     node.pulse();
+  }
+
+  // Breakpoints are saved on the item (and in json) only while set.
+  #handleBreakpoint(e: any) {
+    const { nodeId, breakpoint } = e.detail;
+    const item = this.items.find((i: any) => i.id === nodeId);
+    if (!item) return;
+    if (breakpoint) {
+      item.breakpoint = true;
+    } else {
+      delete item.breakpoint;
+    }
+    this.dispatchEvent(new CustomEvent('change', {
+      detail: { type: 'breakpoint', id: nodeId, breakpoint },
+    }));
+  }
+
+  #hasBreakpoint(nodeId: number): boolean {
+    return this.items.find((i: any) => i.id === nodeId)?.breakpoint === true;
   }
 
   #handleNodeSelection(e: any) {
@@ -642,15 +703,16 @@ export default class PgNodes extends HTMLElement {
   #handleChange(e: any) {
     const { type } = e.detail;
     if (type === 'transform') {
-      const { x, y, width, height, final } = e.detail;
+      const { x, y, width, height, final, gesture } = e.detail;
       if (x === undefined) return;
       const nodeId = (e.target as any).itemId as number;
       const before = this.#nodeStates.get(nodeId) ?? { x, y, width, height };
 
-      // A change that keeps the size is a move; moving one node of a
-      // multi-selection moves the whole group. Resizes always apply to the
-      // changed node alone.
-      const isMove = width === before.width && height === before.height;
+      // Moving one node of a multi-selection moves the whole group. Resizes
+      // always apply to the changed node alone.
+      const isMove = gesture
+        ? gesture === 'move'
+        : width === before.width && height === before.height;
       if (isMove && this.#selected.has(nodeId) && this.#selected.size > 1) {
         const ids = Array.from(this.#selected);
         const states = new Map<number, NodeState>(ids.map((id) => [
@@ -680,23 +742,26 @@ export default class PgNodes extends HTMLElement {
           this.#redo = [];
         }
         this.#updateScrollExtent();
-        this.dispatchEvent(new CustomEvent('change', { detail: { ...e.detail, id: nodeId } }));
+        // One event per moved node, not only the one that was dragged.
+        transforms.forEach(({ nodeId: id, after }) => {
+          this.#dispatchTransform(id, after, { gesture: 'move', final: !!final });
+        });
         return;
       }
 
       const node = this.getNodeById(nodeId) as any;
-      // Clamp to the canvas. A clamped resize (no `final`) keeps the far edge
-      // in place by giving back the overshoot; a clamped move keeps its size.
+      // Clamp to the canvas. A clamped resize keeps the far edge in place by
+      // giving back the overshoot; a clamped move keeps its size.
       let cx = x;
       let cy = y;
       let cw = width;
       let ch = height;
       if (cx < 0) {
-        if (!final && node) cw = Math.max(cw + cx, node.getMinWidth());
+        if (!isMove && node) cw = Math.max(cw + cx, node.getMinWidth());
         cx = 0;
       }
       if (cy < 0) {
-        if (!final && node) ch = Math.max(ch + cy, node.getMinHeight());
+        if (!isMove && node) ch = Math.max(ch + cy, node.getMinHeight());
         cy = 0;
       }
       if (node && (cx !== x || cy !== y || cw !== width || ch !== height)) {
@@ -706,7 +771,7 @@ export default class PgNodes extends HTMLElement {
         node.height = ch;
       }
 
-      this.#pushTransform(nodeId, before, { x: cx, y: cy, width: cw, height: ch }, !final);
+      this.#pushTransform(nodeId, before, { x: cx, y: cy, width: cw, height: ch }, isMove ? 'move' : 'resize', !!final);
       this.#updatePins(nodeId);
       this.#updateScrollExtent();
       const item = this.items.find((i: any) => i.id === nodeId);
@@ -723,9 +788,10 @@ export default class PgNodes extends HTMLElement {
           item.height = ch;
         }
       }
-      this.dispatchEvent(new CustomEvent('change', {
-        detail: { ...e.detail, id: nodeId, x: cx, y: cy, width: cw, height: ch },
-      }));
+      this.#dispatchTransform(nodeId, { x: cx, y: cy, width: cw, height: ch }, {
+        gesture: isMove ? 'move' : 'resize',
+        final: !!final,
+      });
     } else if (type === 'arg') {
       const { id, key, value } = e.detail;
       const item = this.items.find((x: any) => x.id === id);
@@ -748,13 +814,27 @@ export default class PgNodes extends HTMLElement {
     }
   }
 
+  // Every position or size change of a node is reported, whatever caused it.
+  #dispatchTransform(id: number, state: NodeState, extra: { gesture: string; final: boolean }) {
+    this.dispatchEvent(new CustomEvent('change', {
+      detail: { type: 'transform', id, ...state, ...extra },
+    }));
+  }
+
   // Drag previews: while a node header is dragged the nodes themselves stay
   // put (no pin/path redraws) and light blue rectangles track the snapped
   // drop position. The rectangles live in one container so every move is a
   // single transform update.
+  // pointerdown on a header only arms the drag. The selection changes on the
+  // first move, so a plain or Shift/Ctrl click is left to the select event.
+  #dragPendingId: number | null = null;
+
   #handleNodeDragStart(e: any) {
-    const nodeId = e.detail.nodeId as number;
     this.#nodeDragging = true;
+    this.#dragPendingId = e.detail.nodeId as number;
+  }
+
+  #beginNodeDrag(nodeId: number) {
     // Dragging an unselected node makes it the selection, like clicking it.
     if (!this.#selected.has(nodeId)) {
       this.clearSelection();
@@ -776,12 +856,17 @@ export default class PgNodes extends HTMLElement {
   }
 
   #handleNodeDragMove(e: any) {
+    if (this.#dragPendingId !== null) {
+      this.#beginNodeDrag(this.#dragPendingId);
+      this.#dragPendingId = null;
+    }
     const { dx, dy } = e.detail;
     this.$dragPreview.style.transform = `translate(${dx}rem, ${dy}rem)`;
   }
 
   #handleNodeDragEnd() {
     this.#nodeDragging = false;
+    this.#dragPendingId = null;
     this.$dragPreview.classList.remove('active');
     this.$dragPreview.replaceChildren();
   }
@@ -825,7 +910,7 @@ export default class PgNodes extends HTMLElement {
 
     if (transforms.length === 1) {
       const { nodeId, before, after } = transforms[0];
-      this.#pushTransform(nodeId, before, after);
+      this.#pushTransform(nodeId, before, after, 'key');
     } else {
       // Merge held arrow keys on the same selection into one undo entry.
       const last = this.#undo.at(-1);
@@ -840,6 +925,9 @@ export default class PgNodes extends HTMLElement {
       this.#redo = [];
     }
     this.#updateScrollExtent();
+    transforms.forEach(({ nodeId, after }) => {
+      this.#dispatchTransform(nodeId, after, { gesture: 'key', final: true });
+    });
   }
 
   // Every connector.setNode triggers a full path redraw, so coalesce updates
@@ -911,16 +999,27 @@ export default class PgNodes extends HTMLElement {
       const node = this.getNodeById(item.id);
       if (node) (node as any).select();
     });
+    this.#pushAdd(newItems.map((item) => item.id));
   }
 
-  // Merges consecutive transforms on the same node (resize snaps, held arrow
-  // keys); pass merge = false to keep a completed drag as its own undo entry.
-  #pushTransform(nodeId: number, before: NodeState, after: NodeState, merge: boolean = true) {
+  // Merges updates of one running gesture on the same node (resize snaps, held
+  // arrow keys). final closes the gesture, so the next one gets its own entry.
+  #pushTransform(nodeId: number, before: NodeState, after: NodeState, kind: TransformKind, final: boolean = false) {
     const last = this.#undo.at(-1);
-    if (merge && last?.type === 'transform' && last.nodeId === nodeId) {
+    let entry: UndoTransform;
+    if (last?.type === 'transform' && last.nodeId === nodeId && last.open && last.kind === kind) {
       last.after = after;
+      entry = last;
     } else {
-      this.#undo.push({ type: 'transform', nodeId, before, after });
+      entry = { type: 'transform', nodeId, before, after, kind, open: true };
+      this.#undo.push(entry);
+    }
+    if (final) {
+      entry.open = false;
+      // A cancelled or zero-size gesture leaves nothing to undo.
+      if (sameState(entry.before, entry.after) && this.#undo.at(-1) === entry) {
+        this.#undo.pop();
+      }
     }
     this.#redo = [];
     this.#nodeStates.set(nodeId, after);
@@ -954,36 +1053,48 @@ export default class PgNodes extends HTMLElement {
       }
       case 'delete': {
         if (direction === 'undo') {
-          // Restore in reverse deletion order so the recorded indexes hold.
-          for (let i = item.entries.length - 1; i >= 0; i--) {
-            const entry = item.entries[i];
-            this.items.splice(entry.index, 0, entry.item);
-            this.#nodeStates.set(entry.item.id, {
-              x: entry.item.x,
-              y: entry.item.y,
-              width: entry.item.width ?? 12,
-              height: entry.item.height ?? 4,
-            });
-          }
-          // With every node back, restore the connections that pointed at them.
-          item.entries.forEach((entry) => {
-            entry.incoming.forEach(({ id, key, index }) => {
-              const source = this.items.find((x: any) => x.id === id);
-              if (!source) return;
-              const nodes = source.nodes ?? (source.nodes = {});
-              const targets = Array.isArray(nodes[key]) ? nodes[key] : (nodes[key] = []);
-              if (!targets.includes(entry.item.id)) {
-                targets.splice(Math.min(index, targets.length), 0, entry.item.id);
-              }
-            });
-          });
+          this.#restoreEntries(item.entries);
         } else {
-          item.entries.forEach((entry) => this.#deleteNode(entry.item.id));
+          item.entries = this.#removeNodes(item.entries.map((entry) => entry.item.id));
+        }
+        break;
+      }
+      case 'add': {
+        if (direction === 'undo') {
+          item.entries = this.#removeNodes(item.ids);
+        } else {
+          this.#restoreEntries(item.entries);
         }
         break;
       }
     }
     this.#updateScrollExtent();
+  }
+
+  // Puts removed nodes back, then the connections that pointed at them.
+  #restoreEntries(entries: DeleteEntry[]) {
+    // Restore in reverse removal order so the recorded indexes hold.
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const entry = entries[i];
+      this.items.splice(entry.index, 0, entry.item);
+      this.#nodeStates.set(entry.item.id, {
+        x: entry.item.x,
+        y: entry.item.y,
+        width: entry.item.width ?? 12,
+        height: entry.item.height ?? 4,
+      });
+    }
+    entries.forEach((entry) => {
+      entry.incoming.forEach(({ id, key, index }) => {
+        const source = this.items.find((x: any) => x.id === id);
+        if (!source) return;
+        const nodes = source.nodes ?? (source.nodes = {});
+        const targets = Array.isArray(nodes[key]) ? nodes[key] : (nodes[key] = []);
+        if (!targets.includes(entry.item.id)) {
+          targets.splice(Math.min(index, targets.length), 0, entry.item.id);
+        }
+      });
+    });
   }
 
   // Applies a recorded state to the element, the connector, and the data
@@ -1007,6 +1118,7 @@ export default class PgNodes extends HTMLElement {
     }
     this.#nodeStates.set(nodeId, state);
     this.#updatePins(nodeId);
+    this.#dispatchTransform(nodeId, state, { gesture: 'history', final: true });
   }
 
   #deleteNode(nodeId: number) {
@@ -1034,8 +1146,8 @@ export default class PgNodes extends HTMLElement {
     return incoming;
   }
 
-  // Deletes the given nodes as one undoable operation.
-  #deleteNodesWithUndo(nodeIds: number[]) {
+  // Removes nodes, recording what is needed to restore them (see #restoreEntries).
+  #removeNodes(nodeIds: number[]): DeleteEntry[] {
     const entries: DeleteEntry[] = [];
     nodeIds.forEach((nodeId) => {
       const index = this.items.findIndex((x: any) => x.id === nodeId);
@@ -1049,8 +1161,21 @@ export default class PgNodes extends HTMLElement {
       this.#deleteNode(nodeId);
       entries.push({ item, index, incoming });
     });
+    return entries;
+  }
+
+  // Deletes the given nodes as one undoable operation.
+  #deleteNodesWithUndo(nodeIds: number[]) {
+    const entries = this.#removeNodes(nodeIds);
     if (entries.length === 0) return;
     this.#undo.push({ type: 'delete', entries });
+    this.#redo = [];
+  }
+
+  // Records nodes that were just added (paste, create) as one undoable step.
+  #pushAdd(ids: number[]) {
+    if (ids.length === 0) return;
+    this.#undo.push({ type: 'add', ids, entries: [] });
     this.#redo = [];
   }
 
@@ -1078,26 +1203,54 @@ export default class PgNodes extends HTMLElement {
     this.$grid.style.setProperty('--pg-nodes-max-y', `${maxY + 40}rem`);
   }
 
+  // Debug runner. A run starts at debug() and ends when no steps are left, a
+  // step fails, or stop() is called. Each run has an id so a slow (async) step
+  // from an earlier run cannot leak its results into a newer one.
+  #runId = 0;
+  #debugging = false;
+  #currentStep: { runId: number; promise: Promise<void> } | null = null;
+  #pauseRequested = false;
+  #failed: number[] = [];
+
   debug(nodeId: number = 0) {
+    this.#runId++;
+    this.#clearDebugMarks();
+    this.#debugging = true;
     this.$grid.classList.toggle('debug', true);
-    this.#debug.forEach(id => {
-      const n = this.getNodeById(id);
-      if (n) n.debug = false;
-    });
     this.#debug = [nodeId];
     this.#debugPrevious = nodeId;
-    const n = this.getNodeById(nodeId);
-    if (n) n.debug = true;
+    this.#highlightNext();
   }
 
-  async debugNext() {
-    if (this.#debug.length === 0) return;
+  // Runs the next step. While a step is running (async handlers) further
+  // calls return that same step instead of starting another out of order.
+  debugNext(): Promise<void> {
+    if (this.#currentStep && this.#currentStep.runId === this.#runId) {
+      return this.#currentStep.promise;
+    }
+    if (this.#debug.length === 0) {
+      return Promise.resolve();
+    }
+    const step = { runId: this.#runId, promise: Promise.resolve() };
+    step.promise = this.#step(step.runId).finally(() => {
+      if (this.#currentStep === step) {
+        this.#currentStep = null;
+      }
+    });
+    this.#currentStep = step;
+    return step.promise;
+  }
+
+  async #step(runId: number) {
     const currentId = this.#debug.shift()!;
     const n = this.getNodeById(currentId);
     if (n) n.debug = false;
 
     const item = this.items.find((x: any) => x.id === currentId);
-    if (!item) return;
+    if (!item) {
+      this.#fail(currentId, new Error(`Node ${currentId} does not exist.`));
+      return;
+    }
 
     let nextIds: number[] = [];
     if (!item.node) {
@@ -1107,65 +1260,123 @@ export default class PgNodes extends HTMLElement {
         : [];
     } else {
       const nodeType = this.nodes.find((x: any) => x.name === item.node);
-      if (nodeType?.handler) {
-        const params: any = { state: this.#state };
-        // Globals ([key, value] pairs) are exposed to handlers; the node's
-        // own args and slots take precedence over a colliding name.
-        this.globals.forEach((entry: any) => {
-          if (Array.isArray(entry)) {
-            params[entry[0]] = entry[1];
-          }
-        });
-        if (item.args) {
-          Object.keys(item.args).forEach((key) => {
-            if (typeof item.args[key] === 'string') {
-              // String args are template literals; a malformed one (stray
-              // backtick / ${) must not abort the run.
-              try {
-                let fn = new Function('state', `return \`${item.args[key]}\`;`);
-                params[key] = fn(this.#state);
-              } catch (error) {
-                params[key] = item.args[key];
-              }
-            } else {
-              params[key] = item.args[key];
-            }
-          });
-        }
-        if (item.nodes) {
-          // get the type to know known keys
-          (nodeType.nodes ?? []).forEach(({ key }: any) => {
-            params[key] = item.nodes[key] ?? [];
-          });
-        }
-        params.nodeId = item.id;
-        params.node = this.#debugPrevious;
-        let result;
-        try {
-          result = await nodeType.handler(params);
-        } catch (error) {
-          // Handlers throw to signal invalid scripts; surface it and stop.
-          this.#debug = [];
-          this.dispatchEvent(new CustomEvent('error', {
-            detail: { nodeId: currentId, error },
-          }));
-          return;
-        }
-        nextIds = (Array.isArray(result) ? result : [result])
-          .filter((id: any) => typeof id === 'number');
-        this.#debugPrevious = currentId;
-        this.dispatchEvent(new CustomEvent('debug', {
-          detail: {
-            state: this.#state,
-          },
-        }));
+      if (!nodeType) {
+        this.#fail(currentId, new Error(`Unknown node type "${item.node}".`));
+        return;
       }
+      if (typeof nodeType.handler !== 'function') {
+        this.#fail(currentId, new Error(`Node type "${item.node}" has no handler.`));
+        return;
+      }
+      const params: any = { state: this.#state };
+      // Globals ([key, value] pairs) are exposed to handlers; the node's
+      // own args and slots take precedence over a colliding name.
+      this.globals.forEach((entry: any) => {
+        if (Array.isArray(entry)) {
+          params[entry[0]] = entry[1];
+        }
+      });
+      if (item.args) {
+        Object.keys(item.args).forEach((key) => {
+          params[key] = typeof item.args[key] === 'string'
+            ? interpolateState(item.args[key], this.#state)
+            : item.args[key];
+        });
+      }
+      // Every declared output is passed, empty when unconnected
+      (nodeType.nodes ?? []).forEach(({ key }: any) => {
+        params[key] = item.nodes?.[key] ?? [];
+      });
+      params.nodeId = item.id;
+      params.node = this.#debugPrevious;
+      let result;
+      try {
+        result = await nodeType.handler(params);
+      } catch (error) {
+        if (runId !== this.#runId) return; // restarted while running
+        // Handlers throw to signal invalid scripts; surface it and stop.
+        this.#fail(currentId, error);
+        return;
+      }
+      // Restarted or stopped while an async handler ran: drop its result.
+      if (runId !== this.#runId) return;
+      nextIds = (Array.isArray(result) ? result : [result])
+        .filter((id: any) => typeof id === 'number');
     }
+    this.#debugPrevious = currentId;
     this.#debug.unshift(...nextIds);
-    const nextId = this.#debug.length ? this.#debug[0] : null;
-    if (nextId) {
-      const next = this.getNodeById(nextId);
-      if (next) next.debug = true;
+    const next = this.#debug.length ? this.#debug[0] : null;
+    this.#highlightNext();
+    this.dispatchEvent(new CustomEvent('debug', {
+      detail: {
+        nodeId: currentId,
+        next,
+        state: this.#state,
+      },
+    }));
+    if (next === null) {
+      this.#endRun('complete');
+    }
+  }
+
+  #highlightNext() {
+    if (this.#debug.length === 0) return;
+    const next = this.getNodeById(this.#debug[0]);
+    if (next) next.debug = true;
+  }
+
+  // Marks the failing node (red) and ends the run. The mark stays until the
+  // next debug() / stop() so it is clear where the script broke.
+  #fail(nodeId: number, error: any) {
+    const n = this.getNodeById(nodeId) as any;
+    if (n) {
+      n.failed = true;
+      this.#failed.push(nodeId);
+    }
+    this.dispatchEvent(new CustomEvent('error', {
+      detail: { nodeId, error },
+    }));
+    this.#endRun('error', nodeId);
+  }
+
+  #clearDebugMarks() {
+    this.#debug.forEach((id) => {
+      const n = this.getNodeById(id);
+      if (n) n.debug = false;
+    });
+    this.#failed.forEach((id) => {
+      const n = this.getNodeById(id) as any;
+      if (n) n.failed = false;
+    });
+    this.#failed = [];
+  }
+
+  #endRun(reason: 'complete' | 'error' | 'stopped', nodeId?: number) {
+    if (!this.#debugging) return;
+    this.#debugging = false;
+    this.#debug.forEach((id) => {
+      const n = this.getNodeById(id);
+      if (n) n.debug = false;
+    });
+    this.#debug = [];
+    this.$grid.classList.toggle('debug', false);
+    this.dispatchEvent(new CustomEvent('end', {
+      detail: { reason, ...(nodeId !== undefined && { nodeId }) },
+    }));
+  }
+
+  // Leaves debug mode. A step still running is ignored when it finishes.
+  stop() {
+    this.#runId++;
+    this.#pauseRequested = false;
+    this.#endRun('stopped');
+    this.#clearDebugMarks();
+  }
+
+  // Stops play() after the step that is running; play() continues.
+  pause() {
+    if (this.#playing) {
+      this.#pauseRequested = true;
     }
   }
 
@@ -1173,9 +1384,26 @@ export default class PgNodes extends HTMLElement {
   async play() {
     if (this.#playing) return;
     this.#playing = true;
+    this.#pauseRequested = false;
+    const runId = this.#runId;
     let steps = 0;
     try {
-      while (this.#debug.length > 0) {
+      while (this.#debug.length > 0 && runId === this.#runId) {
+        const nextId = this.#debug[0];
+        if (this.#pauseRequested) {
+          this.dispatchEvent(new CustomEvent('pause', {
+            detail: { nodeId: nextId, reason: 'pause' },
+          }));
+          break;
+        }
+        // Stop before a breakpoint node; it stays highlighted as the next
+        // step. The node play() starts on runs, so play resumes past it.
+        if (steps > 0 && this.#hasBreakpoint(nextId)) {
+          this.dispatchEvent(new CustomEvent('pause', {
+            detail: { nodeId: nextId, reason: 'breakpoint' },
+          }));
+          break;
+        }
         if (++steps > 10000) {
           this.dispatchEvent(new CustomEvent('error', {
             detail: { error: new Error('play() stopped after 10000 steps (cyclic script?)') },
@@ -1186,6 +1414,7 @@ export default class PgNodes extends HTMLElement {
       }
     } finally {
       this.#playing = false;
+      this.#pauseRequested = false;
     }
   }
 
@@ -1222,7 +1451,8 @@ export default class PgNodes extends HTMLElement {
     this.#redo = [];
     this.#nodeStates.clear();
     this.#pinUpdateIds.clear();
-    this.#debug = [];
+    // A run cannot continue into a different script
+    this.stop();
     this.#debugPrevious = 0;
     this.items = parsed;
     let nextNodeId = 0;

@@ -26,7 +26,7 @@
   "devDependencies": {
     "@babel/plugin-proposal-decorators": "^7.29.7",
     "@pictogrammers/element": "^0.0.88",
-    "@pictogrammers/element-esbuild": "^0.0.32",
+    "@pictogrammers/element-esbuild": "^0.0.33",
     "@pictogrammers/fnt": "^1.2.0",
     "@pictogrammers/node-connector": "^0.9.11",
     "@rollup/plugin-babel": "^7.1.0",

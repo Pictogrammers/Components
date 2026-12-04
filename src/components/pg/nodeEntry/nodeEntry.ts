@@ -28,12 +28,17 @@ export default class PgNodeEntry extends HTMLElement {
     // Keep a persisted height when it exceeds the minimum.
     this.height = Math.max(this.height, this.getMinHeight());
     this.$node.addEventListener('pointerover', this.#handlePointerOver.bind(this));
+    // Leaving the node or its resize overlay (a shadow child) hides the handles.
+    // Pointer capture keeps this from firing mid-drag.
+    this.addEventListener('pointerleave', this.#handlePointerOut.bind(this));
     this.$node.addEventListener('animationend', (e: AnimationEvent) => {
       if (e.animationName === 'pg-node-pulse') {
         this.$node.classList.remove('pulse');
       }
     });
-    this.$input.addEventListener('input', () => {
+    this.$input.addEventListener('input', (e) => {
+      // Native input events cross shadow roots; only emit the detailed one.
+      e.stopPropagation();
       this.dispatchEvent(new CustomEvent('input', {
         detail: {
           id: 0,
@@ -43,7 +48,8 @@ export default class PgNodeEntry extends HTMLElement {
         }
       }));
     });
-    this.$input.addEventListener('change', () => {
+    this.$input.addEventListener('change', (e) => {
+      e.stopPropagation();
       this.dispatchEvent(new CustomEvent('change', {
         detail: {
           id: 0,
@@ -98,12 +104,12 @@ export default class PgNodeEntry extends HTMLElement {
   #handlePointerOver(_e: any) {
     if (this.#resizeElement) {
       this.#resizeElement.style.visibility = 'visible';
+      this.$node.classList.toggle('resize', true);
       return;
     }
     // @ts-ignore
     this.$node.style.anchorName = ANCHOR_NAME;
     const ele = document.createElement('pg-node-resize') as PgNodeResize;
-    ele.addEventListener('pointerout', this.#handlePointerOut.bind(this));
     ele.style.setProperty('position-anchor', ANCHOR_NAME);
     ele.x = this.x;
     ele.y = this.y;
@@ -112,7 +118,7 @@ export default class PgNodeEntry extends HTMLElement {
     ele.minHeight = this.getMinHeight();
     ele.minWidth = this.getMinWidth();
     ele.addEventListener('change', (e: any) => {
-      const { x, y, width, height } = e.detail;
+      const { x, y, width, height, final } = e.detail;
       this.x = x;
       this.y = y;
       this.width = width;
@@ -121,7 +127,7 @@ export default class PgNodeEntry extends HTMLElement {
       ele.y = y;
       ele.width = width;
       ele.height = height;
-      this.dispatchEvent(new CustomEvent('change', { detail: { type: 'transform', x, y, width, height } }));
+      this.dispatchEvent(new CustomEvent('change', { detail: { type: 'transform', gesture: 'resize', x, y, width, height, final } }));
     });
     ele.addEventListener('dragstart', () => {
       this.dispatchEvent(new CustomEvent('nodedragstart', { detail: { nodeId: this.itemId } }));
@@ -137,7 +143,7 @@ export default class PgNodeEntry extends HTMLElement {
       this.x += dx;
       this.y += dy;
       this.dispatchEvent(new CustomEvent('change', {
-        detail: { type: 'transform', x: this.x, y: this.y, width: this.width, height: this.height, final: true },
+        detail: { type: 'transform', gesture: 'move', x: this.x, y: this.y, width: this.width, height: this.height, final: true },
       }));
     });
     ele.addEventListener('select', this.#handleSelect.bind(this));

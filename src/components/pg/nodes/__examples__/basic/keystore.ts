@@ -35,4 +35,14 @@ export class KeyStore {
   has(key) {
     return this.map.has(key);
   }
+
+  // pg-nodes restart() clears the state
+  clear() {
+    this.map.clear();
+  }
+
+  // The State panel lists entries with Array.from(state)
+  [Symbol.iterator]() {
+    return this.map.entries();
+  }
 }
