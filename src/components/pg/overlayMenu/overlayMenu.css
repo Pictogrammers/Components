@@ -19,10 +19,10 @@
   border: 0;
   background: transparent;
   --pg-menu-box-shadow: 0 0.125rem 0.5rem rgba(0, 0, 0, 0.25);
-  /* Scrolls only when an option limits the height */
-  --pg-menu-max-height: 100%;
   --pg-menu-overflow: auto;
+  /* right / bottom: auto override the popover UA inset: 0 so flips work */
   top: calc(anchor(bottom) - 1px);
+  right: auto;
   bottom: auto;
   left: anchor(left);
   min-width: calc(anchor-size(width) + calc(2 * var(--pg-menu-padding, 0.25rem)));
@@ -40,22 +40,32 @@
     --pg-menu-above-fit flip-inline;
 }
 
+/* A limited height shrinks the list (flex) so it scrolls */
+[part="overlay"]:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+
 @position-try --pg-menu-above {
   top: auto;
   bottom: calc(anchor(top) - 1px);
 }
 
-/* The popover UA style is height: fit-content; auto lets top + bottom size
-   the menu to the space between the source and the viewport edge. */
+/* Shrunk options: as tall as the content, at most the space between the
+   source and the viewport edge, held against the source. The min-height
+   (half the space outside the source, never more than the content) makes
+   this option fit only when below is the larger side. */
 @position-try --pg-menu-below-fit {
   top: calc(anchor(bottom) - 1px);
   bottom: var(--pg-overlay-menu-viewport-gap, 0.25rem);
-  height: auto;
-  min-height: calc((100dvh - anchor-size(height)) / 2 - var(--pg-overlay-menu-viewport-gap, 0.25rem));
+  align-self: start;
+  max-height: stretch;
+  min-height: calc-size(fit-content, min(size, calc((100dvh - anchor-size(height)) / 2 - var(--pg-overlay-menu-viewport-gap, 0.25rem))));
 }
 
 @position-try --pg-menu-above-fit {
   top: var(--pg-overlay-menu-viewport-gap, 0.25rem);
   bottom: calc(anchor(top) - 1px);
-  height: auto;
+  align-self: end;
+  max-height: stretch;
 }

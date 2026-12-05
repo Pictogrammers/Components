@@ -2,6 +2,14 @@
   display: contents;
 }
 
+/*
+  Placement beside the parent item, first option that fits wins:
+  1. Right of the item, tops aligned (default).
+  2. Right, flipped up: bottoms aligned, when it would clip the bottom.
+  3. Left of the item (flip-inline), tops then bottoms aligned.
+  4. Neither fits vertically: as tall as the viewport allows and scroll,
+     right then left of the item.
+*/
 [part="overlay"] {
   margin: 0;
   padding: 0;
@@ -9,20 +17,33 @@
   background: transparent;
   overflow: visible;
   --pg-menu-box-shadow: 0 0.125rem 0.5rem rgba(0, 0, 0, 0.25);
+  --pg-menu-overflow: auto;
+  /* right / bottom: auto override the popover UA inset: 0 so flips work */
   top: calc(anchor(top) - 0.25rem - 1px);
+  right: auto;
+  bottom: auto;
   left: calc(anchor(right) - 0.125rem - 1px);
   translate: var(--pg-overlay-menu-_x, 0) var(--pg-overlay-menu-_y, 0);
-  position-try-fallbacks: --custom-right, --custom-left;
+  position-try-fallbacks:
+    flip-block,
+    flip-inline,
+    flip-block flip-inline,
+    --pg-sub-menu-fit,
+    --pg-sub-menu-fit flip-inline;
   position-visibility: always;
   position-anchor: auto;
 }
 
-@position-try --custom-right {
-  top: calc(anchor(top) - 0.25rem - 1px);
-  left: calc(anchor(right) - 0.125rem - 1px);
+/* A limited height shrinks the list (flex) so it scrolls */
+[part="overlay"]:popover-open {
+  display: flex;
+  flex-direction: column;
 }
 
-@position-try --custom-left {
-  top: calc(anchor(top) - 0.25rem - 1px);
-  left: calc(anchor(left) - anchor-size(width) + 0.25rem - 1px);
+/* As tall as the content, at most the viewport height */
+@position-try --pg-sub-menu-fit {
+  top: var(--pg-overlay-menu-viewport-gap, 0.25rem);
+  bottom: var(--pg-overlay-menu-viewport-gap, 0.25rem);
+  align-self: start;
+  max-height: stretch;
 }

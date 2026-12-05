@@ -2,6 +2,23 @@
   display: contents;
 }
 
+/* The pointer position (x / y), the anchor the menu opens from */
+[part="point"] {
+  position: fixed;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  anchor-name: --pg-context-menu-point;
+}
+
+/*
+  Placement from the pointer, first option that fits the viewport wins:
+  1. Down and to the right (default).
+  2. Flipped up when down would clip the bottom of the screen.
+  3. Neither fits: shrink to the space between the pointer and the viewport
+     edge on the larger side and scroll the list (the filter stays put).
+  Each option is also tried mirrored (opening to the left of the pointer).
+*/
 [part="overlay"] {
   margin: 0;
   padding: 0;
@@ -9,12 +26,53 @@
   background: transparent;
   overflow: visible;
   --pg-menu-box-shadow: 0 0.125rem 0.5rem rgba(0, 0, 0, 0.25);
+  --pg-menu-overflow: auto;
+  position-anchor: --pg-context-menu-point;
+  /* right / bottom: auto override the popover UA inset: 0 so flips work */
   top: anchor(top);
+  right: auto;
+  bottom: auto;
   left: anchor(left);
   min-width: 10rem;
-  margin: var(--pg-overlay-menu-_y, 0) 0 0 var(--pg-overlay-menu-_x, 0);
   position-visibility: always;
-  position-anchor: auto;
+  position-try-fallbacks:
+    --pg-context-menu-above,
+    --pg-context-menu-below-fit,
+    --pg-context-menu-above-fit,
+    flip-inline,
+    --pg-context-menu-above flip-inline,
+    --pg-context-menu-below-fit flip-inline,
+    --pg-context-menu-above-fit flip-inline;
+}
+
+/* Filter on top, the list takes the rest and scrolls when shrunk */
+[part="overlay"]:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+
+@position-try --pg-context-menu-above {
+  top: auto;
+  bottom: anchor(top);
+}
+
+/* Shrunk options: as tall as the content, at most the space between the
+   pointer and the viewport edge, held against the pointer. The min-height
+   (half the viewport, never more than the content) makes this option fit
+   only when below the pointer is the larger side. */
+@position-try --pg-context-menu-below-fit {
+  top: anchor(top);
+  bottom: var(--pg-overlay-menu-viewport-gap, 0.25rem);
+  align-self: start;
+  max-height: stretch;
+  min-height: calc-size(fit-content, min(size, calc(50dvh - var(--pg-overlay-menu-viewport-gap, 0.25rem))));
+}
+
+@position-try --pg-context-menu-above-fit {
+  top: var(--pg-overlay-menu-viewport-gap, 0.25rem);
+  bottom: anchor(top);
+  align-self: end;
+  max-height: stretch;
 }
 
 [part="filter"] {
@@ -24,6 +82,7 @@
 
 [part="overlay"].filter [part="filter"] {
   display: block;
+  flex: 0 0 auto;
   margin-bottom: 0.25rem;
   border-radius: 0.5rem;
   box-shadow: var(--pg-menu-box-shadow, none);

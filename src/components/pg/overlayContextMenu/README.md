@@ -4,7 +4,21 @@ The `PgOverlayContextMenu` creates an overlay menu above a source element. For s
 
 Components that use `PgOverlayContextMenu` include:
 
-- `pg-input-select`
+- `pg-nodes`
+
+## Placement
+
+The menu opens at the pointer (`x` / `y`, viewport coordinates) and stays in the viewport:
+
+1. Down and to the right of the pointer.
+2. Flipped up when down would clip the bottom of the screen.
+3. When it fits neither way, it shrinks to the space between the pointer and the edge of the screen on the side with more room, and the list scrolls. The `filter` input stays visible.
+
+Near the right edge it opens to the left of the pointer. Filtering re-sizes the menu without moving it away from the pointer.
+
+| CSS Variables | Default | Description |
+| ------------- | ------- | ----------- |
+| `--pg-overlay-menu-viewport-gap` | `0.25rem` | Space kept between a shrunk menu and the edge of the screen. |
 
 ## Usage
 

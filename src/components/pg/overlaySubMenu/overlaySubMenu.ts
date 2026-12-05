@@ -59,6 +59,7 @@ export default class PgOverlaySubMenu extends PgOverlay {
     this.$overlay.style.setProperty('--pg-overlay-menu-_y', `${y}px`);
     // Focus
     this.$menu.focus(0);
+    this.scrollFocusIntoView();
     // Should return focus
     this.#handleDown = this.#down.bind(this);
     document.addEventListener('pointerdown', this.#handleDown);

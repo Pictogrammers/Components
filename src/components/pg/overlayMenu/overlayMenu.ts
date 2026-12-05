@@ -50,6 +50,7 @@ export default class PgOverlayMenu extends PgOverlay {
     // Focus
     if (!this.preventFocus) {
       this.$menu.focus(index);
+      this.scrollFocusIntoView();
     }
     // Overlay
     const observer = new IntersectionObserver((entries) => {

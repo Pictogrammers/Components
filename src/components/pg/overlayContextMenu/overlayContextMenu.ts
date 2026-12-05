@@ -18,6 +18,7 @@ const stack2: PgOverlayContextMenu[] = [];
 })
 export default class PgOverlayContextMenu extends PgOverlay {
   @Part() $overlay: HTMLDivElement;
+  @Part() $point: HTMLDivElement;
   @Part() $filter: PgInputText;
   @Part() $menu: PgMenu;
 
@@ -50,6 +51,10 @@ export default class PgOverlayContextMenu extends PgOverlay {
     this.$menu.addEventListener('close', this.#handleClose.bind(this));
     this.$filter.addEventListener('input', this.#handleFilterInput.bind(this));
     this.$filter.addEventListener('keydown', this.#handleFilterKeyDown.bind(this));
+    // The menu is anchored to the pointer (x / y are viewport coordinates),
+    // so it flips and shrinks around the pointer, not the source element.
+    this.$point.style.left = `${this.x}px`;
+    this.$point.style.top = `${this.y}px`;
     this.$overlay.popover = 'auto';
     if (this.source !== null) {
       // @ts-ignore
@@ -58,13 +63,6 @@ export default class PgOverlayContextMenu extends PgOverlay {
       });
     }
     this.$overlay.addEventListener('toggle', this.#toggle.bind(this));
-    // Position
-    const rect = this.source?.getBoundingClientRect();
-    const x =  this.x - (rect?.left || 0),
-      y = this.y - (rect?.top || 0);
-    // ToDo: update to CSS Variables
-    this.$overlay.style.setProperty('--pg-overlay-menu-_x', `${x}px`);
-    this.$overlay.style.setProperty('--pg-overlay-menu-_y', `${y}px`);
     // Should return focus
     this.#handleDown = this.#down.bind(this);
     document.addEventListener('pointerdown', this.#handleDown);
@@ -75,6 +73,7 @@ export default class PgOverlayContextMenu extends PgOverlay {
         this.$filter.focus();
       } else {
         this.$menu.focus(0);
+        this.scrollFocusIntoView();
       }
     });
   }

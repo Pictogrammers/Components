@@ -19,6 +19,19 @@ export default class PgOverlay extends HTMLElement {
     });
   }
 
+  // Focus runs before the browser settles the overlay's position, and a
+  // position-try fallback can then shrink it into a scroll area. Keep the
+  // focused item visible once placement is done.
+  scrollFocusIntoView() {
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      let active: Element | null | undefined = this.shadowRoot?.activeElement;
+      while (active?.shadowRoot?.activeElement) {
+        active = active.shadowRoot.activeElement;
+      }
+      active?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }));
+  }
+
   close(result?: any) {
     this.remove();
     layers.delete(this);

@@ -72,37 +72,18 @@ export default class PgOverlaySelectMenu extends PgOverlay {
         y += (rect.height - height) / 2;
       }
     }
-    // ToDo: update to CSS Variables
     this.$overlay.style.setProperty('--pg-overlay-menu-_x', `${x}px`);
     this.$overlay.style.setProperty('--pg-overlay-menu-_y', `${y}px`);
-    // Focus
+    // Laying the selected item over the source would start above the
+    // viewport. The browser's fit check cannot see that (the negative inset
+    // grows the area it checks against), so start from below the source;
+    // the CSS fallbacks (above, shrink) still apply after that.
+    this.$overlay.classList.toggle('no-align', !!rect && rect.top + y < 0);
+    // Focus. When the menu does not fit with the selected item over the
+    // source, CSS position-try fallbacks move it below / above the source or
+    // shrink it to scroll (see overlaySelectMenu.css).
     this.$menu.focus(index);
-    // Keep the menu fully within the viewport once its real size is known
-    const observer = new IntersectionObserver(([entry]) => {
-      observer.disconnect();
-      if (entry.intersectionRatio === 1) {
-        return;
-      }
-      const { top, bottom } = entry.boundingClientRect;
-      const viewportHeight = entry.rootBounds?.height ?? window.innerHeight;
-      let offset = 0;
-      if (bottom > viewportHeight) {
-        offset = viewportHeight - bottom;
-      }
-      // Prefer keeping the top edge visible over the bottom if it can't fully fit
-      if (top + offset < 0) {
-        offset = -top;
-      }
-      if (offset !== 0) {
-        y += offset;
-        this.$overlay.style.setProperty('--pg-overlay-menu-_y', `${y}px`);
-      }
-    }, {
-      root: null,      // Defaults to the browser viewport
-      threshold: 1     // Triggers as soon as even 1 pixel enters or leaves
-    });
-
-    observer.observe(this.$overlay);
+    this.scrollFocusIntoView();
   }
 
   #toggle(e: ToggleEvent) {
