@@ -2,26 +2,60 @@
   display: contents;
 }
 
+/*
+  Placement, first option that fits the viewport wins:
+  1. Below the source (default).
+  2. Above the source (flip) when below would clip.
+  3. Neither fits: shrink to the space between the viewport edge and the
+     source on the larger side, and scroll. --pg-menu-below-fit only fits
+     when below is the larger side (its min-height is half the space
+     outside the source), otherwise --pg-menu-above-fit is used.
+  Each option is also tried mirrored (flip-inline) so a menu near the right
+  edge does not prevent the vertical choices.
+*/
 [part="overlay"] {
   margin: 0;
   padding: 0;
   border: 0;
   background: transparent;
   --pg-menu-box-shadow: 0 0.125rem 0.5rem rgba(0, 0, 0, 0.25);
+  /* Scrolls only when an option limits the height */
+  --pg-menu-max-height: 100%;
+  --pg-menu-overflow: auto;
   top: calc(anchor(bottom) - 1px);
+  bottom: auto;
   left: anchor(left);
   min-width: calc(anchor-size(width) + calc(2 * var(--pg-menu-padding, 0.25rem)));
   translate: var(--pg-overlay-menu-_x, 0) var(--pg-overlay-menu-_y, 0);
   overflow: visible;
   position-visibility: always;
   position-anchor: auto;
-  position-try-fallbacks: --pg-menu-up, --pg-menu-over;
+  position-try-fallbacks:
+    --pg-menu-above,
+    --pg-menu-below-fit,
+    --pg-menu-above-fit,
+    flip-inline,
+    --pg-menu-above flip-inline,
+    --pg-menu-below-fit flip-inline,
+    --pg-menu-above-fit flip-inline;
 }
 
-@position-try --pg-menu-up {
-  max-height: 10rem;
+@position-try --pg-menu-above {
+  top: auto;
+  bottom: calc(anchor(top) - 1px);
 }
 
-@position-try --pg-menu-over {
-  max-height: 5rem;
+/* The popover UA style is height: fit-content; auto lets top + bottom size
+   the menu to the space between the source and the viewport edge. */
+@position-try --pg-menu-below-fit {
+  top: calc(anchor(bottom) - 1px);
+  bottom: var(--pg-overlay-menu-viewport-gap, 0.25rem);
+  height: auto;
+  min-height: calc((100dvh - anchor-size(height)) / 2 - var(--pg-overlay-menu-viewport-gap, 0.25rem));
+}
+
+@position-try --pg-menu-above-fit {
+  top: var(--pg-overlay-menu-viewport-gap, 0.25rem);
+  bottom: calc(anchor(top) - 1px);
+  height: auto;
 }

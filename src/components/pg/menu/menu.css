@@ -5,6 +5,8 @@
 [part=items] {
   display: flex;
   flex-direction: column;
+  /* --pg-menu-max-height includes the padding and border */
+  box-sizing: border-box;
   padding: var(--pg-menu-padding, 0.25rem);
   border-width: var(--pg-menu-border-width, 1px);
   border-color: var(--pg-menu-border-color, #453C4F);
