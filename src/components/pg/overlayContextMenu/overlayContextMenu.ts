@@ -49,6 +49,7 @@ export default class PgOverlayContextMenu extends PgOverlay {
     stack2.push(this);
     this.$menu.addEventListener('select', this.#handleSelect.bind(this));
     this.$menu.addEventListener('close', this.#handleClose.bind(this));
+    this.$menu.addEventListener('wrap', this.#handleWrap.bind(this));
     this.$filter.addEventListener('input', this.#handleFilterInput.bind(this));
     this.$filter.addEventListener('keydown', this.#handleFilterKeyDown.bind(this));
     // The menu is anchored to the pointer (x / y are viewport coordinates),
@@ -89,6 +90,14 @@ export default class PgOverlayContextMenu extends PgOverlay {
     if (e.key === 'ArrowDown') {
       this.$menu.focus(0);
       e.preventDefault();
+    }
+  }
+
+  // ArrowUp on the first item goes back to the filter instead of wrapping.
+  #handleWrap(e: CustomEvent) {
+    if (this.filter && e.detail.direction === 'up') {
+      e.preventDefault();
+      this.$filter.focus();
     }
   }
 

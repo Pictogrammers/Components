@@ -50,7 +50,7 @@ handleSourceClick(e: MouseEvent) {
 
 ## Filter
 
-Set `filter: true` to render an input above the menu that filters the root items by label. The input receives focus when the menu opens; press <kbd>ArrowDown</kbd> to move focus into the menu.
+Set `filter: true` to render an input above the menu that filters the root items by label. The input receives focus when the menu opens; press <kbd>ArrowDown</kbd> to move focus into the menu, and <kbd>ArrowUp</kbd> on the first item to return to the input.
 
 ```typescript
 const result = await PgOverlayContextMenu.open({
