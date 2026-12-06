@@ -166,10 +166,11 @@ args: [{
 }]
 ```
 
-#### Suggestions and validation (`Text` editor)
+#### Suggestions and validation (`Text` and `TextArray` editors)
 
-- `oninput: (value) => string[]` returns suggestions for the typed text. They show under the field without taking focus; `ArrowDown` moves into the list, `Enter` picks, `Escape` closes, typing goes back to the field.
-- `onvalidate: (value) => string | null` runs on input, on change, and for the initial value. Return `null` when valid, or a message. The message floats below the field (the node keeps its height) and shows while the field is hovered or focused; the field gets a red outline while invalid.
+- `oninput: (value, index) => string[]` returns suggestions for the typed text. They show under the field without taking focus; `ArrowDown` moves into the list, `ArrowUp` on the first suggestion or typing goes back to the field, `Enter` picks, `Escape` closes.
+- `onvalidate: (value, index) => string | null` runs on input, on change, and for the initial value. Return `null` when valid, or a message. The message floats below the field (the node keeps its height) and shows while the field is hovered or focused; the field gets a red outline while invalid.
+- `index` is the row in a `TextArray` (each row is suggested and validated on its own, and rows are revalidated when one is added or removed), and `undefined` for `Text`.
 
 ```typescript
 args: [{
@@ -179,6 +180,13 @@ args: [{
   value: '',
   oninput: (value) => keys.filter((key) => key.includes(value.toLowerCase())),
   onvalidate: (value) => value.trim() === '' ? 'Required' : null,
+}, {
+  key: 'keys',
+  label: 'Keys',
+  editor: 'TextArray',
+  value: [''],
+  oninput: (value, index) => keys.filter((key) => key.includes(value.toLowerCase())),
+  onvalidate: (value, index) => value.trim() === '' ? `Row ${index + 1} is required` : null,
 }]
 ```
 

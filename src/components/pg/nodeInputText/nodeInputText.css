@@ -1,5 +1,34 @@
 :host {
   display: flex;
+  position: relative;
+}
+
+/* The hovered / focused field paints over the fields below it, so its
+   validation message is not covered by them. */
+:host(:is(:hover, :focus-within)) {
+  z-index: 10;
+}
+
+/* Validation message: floats below the field so the node keeps its fixed
+   height, shown only while the field is hovered or focused. */
+[part=error] {
+  display: none;
+  position: absolute;
+  top: calc(100% + 0.125rem);
+  left: 0;
+  padding: 0.125rem 0.375rem;
+  border-radius: 0.25rem;
+  background-color: var(--pg-node-editor-error-background-color, #b42318);
+  color: var(--pg-node-editor-error-color, #FFFFFF);
+  font-size: 0.625rem;
+  line-height: 1rem;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 0.0625rem 0.25rem rgba(0, 0, 0, 0.4);
+}
+
+:host(:is(:hover, :focus-within)) [part=input].invalid ~ [part=error] {
+  display: block;
 }
 
 [part=input] {

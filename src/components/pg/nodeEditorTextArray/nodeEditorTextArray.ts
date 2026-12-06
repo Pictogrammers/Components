@@ -1,6 +1,6 @@
 import { Component, Prop, Part, forEach } from '@pictogrammers/element';
 
-import PgNodeInputText from '../nodeInputText/nodeInputText';
+import PgNodeInputText, { runValidate } from '../nodeInputText/nodeInputText';
 
 import template from './nodeEditorTextArray.html';
 import style from './nodeEditorTextArray.css';
@@ -24,6 +24,10 @@ export default class PgNodeEditorTextArray extends HTMLElement {
   @Prop() label: string = '';
   @Prop() value: string[] = [];
   @Prop() name: string = '';
+  // (value, index) => string[] suggestions for a row (arg `oninput`)
+  @Prop() suggest: any = null;
+  // (value, index) => string | null error message for a row (arg `onvalidate`)
+  @Prop() validate: any = null;
 
   @Part() $label: HTMLSpanElement;
   @Part() $inputs: HTMLDivElement;
@@ -48,10 +52,15 @@ export default class PgNodeEditorTextArray extends HTMLElement {
       create: ($item: PgNodeInputText, item: any) => {
         $item.value = item.value;
         $item.removable = true;
+        // index is read when called: rows are re-indexed as others are removed
+        $item.suggest = (value: string) => typeof this.suggest === 'function'
+          ? this.suggest(value, $item.index)
+          : [];
         $item.addEventListener('change', (e: any) => {
           e.stopPropagation();
           const { index, value } = e.detail;
           this.#inputs[index].value = value;
+          this.#validateRow(index);
           this.dispatchEvent(new CustomEvent('change', {
             detail: {
               value: this.#inputs.map(x => x.value),
@@ -62,6 +71,7 @@ export default class PgNodeEditorTextArray extends HTMLElement {
           e.stopPropagation();
           const { index, value } = e.detail;
           this.#inputs[index].value = value;
+          this.#validateRow(index);
           this.dispatchEvent(new CustomEvent('input', {
             detail: {
               value: this.#inputs.map(x => x.value),
@@ -121,6 +131,8 @@ export default class PgNodeEditorTextArray extends HTMLElement {
           const { index } = e.detail;
           if (this.#inputs.length > 1) {
             this.#inputs.splice(index, 1);
+            // Rows below moved up; their index (passed to onvalidate) changed
+            queueMicrotask(() => this.#validateAll());
             // Emit updated array
             this.dispatchEvent(new CustomEvent('change', {
               detail: {
@@ -131,6 +143,8 @@ export default class PgNodeEditorTextArray extends HTMLElement {
         });
       },
       connect: ($item) => {
+        // A new row, and the rows its insertion shifted down
+        this.#validateAll();
         if (this.#focusNext) {
           $item.focus();
           this.#focusNext = false;
@@ -158,10 +172,28 @@ export default class PgNodeEditorTextArray extends HTMLElement {
     if (changes.label) {
       this.$label.textContent = this.label;
     }
+    if (changes.validate) {
+      this.#validateAll();
+    }
+  }
+
+  #validateRow(index: number) {
+    const $item = this.$inputs.children[index] as PgNodeInputText | undefined;
+    const item = this.#inputs[index];
+    if (!$item || !item) return;
+    $item.error = runValidate(this.validate, item.value, index);
+  }
+
+  #validateAll() {
+    for (let i = 0; i < this.#inputs.length; i++) {
+      this.#validateRow(i);
+    }
   }
 
   get height() {
-    return (this.#inputs.length || 1) + 1;
+    // The node reads this before connectedCallback builds the rows, so count
+    // the value's rows until then.
+    return (this.#inputs.length || this.value?.length || 1) + 1;
   }
 
   focus() {

@@ -35,8 +35,9 @@ const KEY_NAMES = [
   'tyler-cutebiker',
 ];
 
-// Key field oninput: key names containing the typed text
-function suggestKeys(value: string): string[] {
+// Key field oninput: key names containing the typed text. index is the row
+// for TextArray fields ("Keys") and undefined for Text fields.
+function suggestKeys(value: string, _index?: number): string[] {
   const query = value.trim().toLowerCase();
   if (query === '') {
     return [];
@@ -45,7 +46,7 @@ function suggestKeys(value: string): string[] {
 }
 
 // Key field onvalidate: null when valid, otherwise the message to show
-function validateKey(value: string): string | null {
+function validateKey(value: string, _index?: number): string | null {
   return value.trim() === '' ? 'Required' : null;
 }
 
@@ -440,6 +441,8 @@ export default class XPgNodesBasic extends HTMLElement {
         label: 'Keys',
         editor: 'TextArray',
         value: [''],
+        oninput: suggestKeys,
+        onvalidate: validateKey,
       }],
       nodes: [{
         key: 't',
@@ -460,6 +463,8 @@ export default class XPgNodesBasic extends HTMLElement {
         label: 'Keys',
         editor: 'TextArray',
         value: [''],
+        oninput: suggestKeys,
+        onvalidate: validateKey,
       }],
       nodes: [{
         key: 't',
