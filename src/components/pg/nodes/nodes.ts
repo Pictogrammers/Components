@@ -23,7 +23,10 @@ type UndoDelete = { type: 'delete'; entries: DeleteEntry[] };
 // Added nodes (paste, create). entries are captured when the add is undone so
 // redo can restore the nodes and any connections made into them.
 type UndoAdd = { type: 'add'; ids: number[]; entries: DeleteEntry[] };
-type UndoItem = UndoTransform | UndoMultiTransform | UndoDelete | UndoAdd;
+// A wire drawn (connect) or clicked away (disconnect) by the user. index is
+// the target's position in the source's output list, kept so order survives.
+type UndoConnection = { type: 'connect' | 'disconnect'; sourceId: number; key: string; targetId: number; index: number };
+type UndoItem = UndoTransform | UndoMultiTransform | UndoDelete | UndoAdd | UndoConnection;
 
 // `${state.get('key')}` inside a string arg is replaced by the state value.
 // Args are data loaded from saved scripts, so nothing else is evaluated:
@@ -71,6 +74,9 @@ export default class PgNodes extends HTMLElement {
   #focusNext: boolean = false;
   #connector: NodeConnector | null = null;
   #connectionsScheduled: boolean = false;
+  // Set while the component itself changes connections (node removal, undo /
+  // redo), so only the user's own connects and disconnects are recorded.
+  #silentConnections: number = 0;
   #selected = new Set<number>();
   #debug: number[] = [];
   #debugPrevious: number = 0;
@@ -118,6 +124,7 @@ export default class PgNodes extends HTMLElement {
       const targetNodeId = parseInt(change.targetNodeId, 10);
       const currentItem = this.items.find((x: any) => x.id === sourceNodeId);
       if (!currentItem) return;
+      const record = this.#silentConnections === 0;
       if (change.type === 'connect') {
         const nodes = currentItem.nodes ?? (currentItem.nodes = {});
         const targets = Array.isArray(nodes[change.sourceKey])
@@ -125,6 +132,9 @@ export default class PgNodes extends HTMLElement {
           : (nodes[change.sourceKey] = []);
         if (!targets.includes(targetNodeId)) {
           targets.push(targetNodeId);
+          if (record) {
+            this.#pushConnection('connect', sourceNodeId, change.sourceKey, targetNodeId, targets.length - 1);
+          }
         }
       } else if (change.type === 'disconnect') {
         const targets = currentItem.nodes?.[change.sourceKey];
@@ -133,6 +143,9 @@ export default class PgNodes extends HTMLElement {
         // Check if the item actually exists in the array (-1 means not found)
         if (index > -1) {
           targets.splice(index, 1);
+          if (record) {
+            this.#pushConnection('disconnect', sourceNodeId, change.sourceKey, targetNodeId, index);
+          }
         }
       }
     });
@@ -428,7 +441,14 @@ export default class PgNodes extends HTMLElement {
         }
       },
       disconnect: (_$item: any, item: any) => {
-        this.#connector?.removeNode(String(item.id));
+        // Removing a node drops its wires; that is part of the delete (or
+        // load), whose own history entry restores them, not a user disconnect.
+        this.#silentConnections++;
+        try {
+          this.#connector?.removeNode(String(item.id));
+        } finally {
+          this.#silentConnections--;
+        }
         // Items can also disappear through array reassignment (e.g. the json
         // setter or items.filter), so interaction state is pruned here.
         this.#nodeStates.delete(item.id);
@@ -1071,6 +1091,16 @@ export default class PgNodes extends HTMLElement {
         }
         break;
       }
+      case 'connect':
+      case 'disconnect': {
+        // Undoing a connect, or redoing a disconnect, removes the wire.
+        if ((item.type === 'connect') === (direction === 'undo')) {
+          this.#removeConnection(item);
+        } else {
+          this.#addConnection(item);
+        }
+        break;
+      }
     }
     this.#updateScrollExtent();
   }
@@ -1181,6 +1211,41 @@ export default class PgNodes extends HTMLElement {
     if (ids.length === 0) return;
     this.#undo.push({ type: 'add', ids, entries: [] });
     this.#redo = [];
+  }
+
+  // Records a wire the user drew or removed.
+  #pushConnection(type: 'connect' | 'disconnect', sourceId: number, key: string, targetId: number, index: number) {
+    this.#undo.push({ type, sourceId, key, targetId, index });
+    this.#redo = [];
+  }
+
+  // Puts a wire back in the model (at its old position) and on the canvas.
+  #addConnection({ sourceId, key, targetId, index }: UndoConnection) {
+    const source = this.items.find((x: any) => x.id === sourceId);
+    if (!source || !this.items.some((x: any) => x.id === targetId)) return;
+    const nodes = source.nodes ?? (source.nodes = {});
+    const targets = Array.isArray(nodes[key]) ? nodes[key] : (nodes[key] = []);
+    if (!targets.includes(targetId)) {
+      targets.splice(Math.min(index, targets.length), 0, targetId);
+    }
+    this.#connector?.connect(String(sourceId), key, String(targetId), 'in');
+  }
+
+  // Takes a wire off the canvas and out of the model without recording it.
+  #removeConnection({ sourceId, key, targetId }: UndoConnection) {
+    this.#silentConnections++;
+    try {
+      this.#connector?.disconnect(String(sourceId), key, String(targetId), 'in');
+    } finally {
+      this.#silentConnections--;
+    }
+    // The connector updates the model through its change event; this covers a
+    // wire it was not drawing (e.g. its pin was not registered yet).
+    const targets = this.items.find((x: any) => x.id === sourceId)?.nodes?.[key];
+    if (Array.isArray(targets)) {
+      const i = targets.indexOf(targetId);
+      if (i > -1) targets.splice(i, 1);
+    }
   }
 
   #updatePins(nodeId: number) {

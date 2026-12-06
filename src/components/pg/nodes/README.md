@@ -192,7 +192,7 @@ Shortcuts apply while the canvas has focus (clicking it or a node gives it focus
 
 | Key | Action |
 | --- | ------ |
-| `Ctrl` / `⌘` + `Z` | Undo (move, resize, delete, paste, add) |
+| `Ctrl` / `⌘` + `Z` | Undo (move, resize, delete, paste, add, connect, disconnect) |
 | `Ctrl` / `⌘` + `Shift` + `Z`, `Ctrl` + `Y` | Redo |
 | `Ctrl` / `⌘` + `C` / `V` | Copy / paste selected nodes |
 | `Delete` | Delete selected nodes |
