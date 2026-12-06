@@ -46,9 +46,10 @@ export function getFloodFill(
   visited.add(toKey(startX, startY));
   foundPixels.push([startX, startY]);
 
-  while (queue.length > 0) {
-    const [currentX, currentY] = queue.shift()!;
-    const currentValue = grid[currentY][currentX];
+  // Read index instead of queue.shift(), which is O(n) per call and makes
+  // large fills quadratic.
+  for (let head = 0; head < queue.length; head++) {
+    const [currentX, currentY] = queue[head];
 
     // Define potential neighbors (up, down, left, right)
     const neighbors: Coordinate[] = [

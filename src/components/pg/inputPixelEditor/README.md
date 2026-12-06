@@ -57,7 +57,7 @@ See usage for each method below.
 | `applyTemplate(grid)` | -  | Replace all data with a single-layer 2d color-index grid. |
 | `getExport()` | -  | 2d array of pixel color indexes. Already calculated. |
 | `getExportPath()` | -  | SVG path string(s) for the export grid. |
-| `getExportLayerIndexes()` | -  | Indexes of layers flagged for export. |
+| `getExportLayerIndexes()` | -  | Indexes of layers included in the export (not `exclude`d and not `hidden`). |
 | `getExportCanvas(options)` | -  | Get new prepopulated HTML canvas, ideal for advanced export screens. |
 | `await getExportPng(options, meta)` | -  | Get png image with optional metadata. |
 | `await getSelectionPng(options, meta)` | -  | Get png of the current selection bounding box. Requires an active selection. |
@@ -81,10 +81,15 @@ See usage for each method below.
 | `inputModeRectangleOutline()` | -  | Input Mode Rectangle Outline. |
 | `inputModeEllipse()` | -  | Input Mode Ellipse. |
 | `inputModeEllipseOutline()` | -  | Input Mode Ellipse Outline. |
+| `inputModeFill()` | -  | Input Mode Fill. Click to flood fill (see `fill`). |
+| `fill(x, y, color?)` | -  | Flood fill the same-color area connected (4-way) to `x`, `y` on the active layer. Limited to the selection when one exists. Returns the number of pixels changed. |
 | `selectLayers(indexes)` | -    | Select one or more layers by index array. |
 | `getLayers()` | -    | Get layer index array. |
-| `addLayer(option)` | -        | Add layer. `name`, `type` required. |
-| `removeLayer(index)` | -      | Remove layer by index. |
+| `addLayer(option)` | -        | Add layer. `name`, `type` required. Optional `exclude`, `hidden`, `locked`, `opacity`, `data`. |
+| `removeLayer(index)` | -      | Remove layer (data and properties) by index. |
+| `moveLayer(startIndex, endIndex)` | -      | Reorder a layer. Index `0` is the bottom layer. |
+| `getLayer(index)` | -      | Get a layer's `{ name, type, exclude, hidden, locked, opacity }`. |
+| `updateLayer(index, options)` | -      | Update `name`, `exclude`, `hidden`, `locked` and/or `opacity`. |
 | `flattenLayers(layerIndexes)` | -      | Flatten layers (not yet implemented). |
 | `getColor(index)` | -     | Get color by index. |
 | `getColors()` | -    | Get all colors. |
@@ -164,6 +169,23 @@ this.$input.addEventListener('selectlayer', (e: any) => {
   const { color, index } = e.detail;
   this.$input.selectLayers([index]);
 })
+```
+
+## Layers
+
+Index `0` is the bottom layer; the topmost visible layer with a color wins at each pixel.
+
+- `hidden` layers are not drawn and are left out of the export.
+- `exclude` layers are drawn but left out of the export.
+- `locked` and `hidden` layers can't be drawn on. Selection tools still work.
+- `opacity` is stored but not rendered yet.
+
+```typescript
+this.$input.addLayer({ name: 'Outline', type: 'pixel' });
+this.$input.selectLayers([1]);
+this.$input.updateLayer(1, { hidden: true });
+this.$input.moveLayer(1, 0);
+this.$input.removeLayer(0);
 ```
 
 ## Keyboard Shortcuts

@@ -5,6 +5,21 @@ import PgTreeItem from '../treeItem/treeItem';
 import template from './tree.html';
 import style from './tree.css';
 
+export type TreeMovePosition = 'before' | 'after' | 'on';
+
+/**
+ * Return false to reject a drag-and-drop move.
+ * @param items Indexes of every item being moved
+ * @param target Indexes of the drop target
+ * @param position Where the items land relative to the target
+ */
+export type TreeCanMove = (items: number[][], target: number[], position: TreeMovePosition) => boolean;
+
+export type RemovedTreeItem = {
+  indexes: number[];
+  data: any;
+}
+
 export type SelectedTreeItem = {
   indexes: number[];
   remove: () => void;
@@ -22,6 +37,10 @@ export default class PgTree extends HTMLElement {
   @Prop() items: any[] = [];
 
   @Part() $items: HTMLDivElement;
+
+  // Optional drop validation, see TreeCanMove. Not a @Prop as it holds a
+  // function rather than renderable data.
+  canMove: TreeCanMove | null = null;
 
   #selectedIndexes = new Map();
   #lastSelectedIndexes: number[] | null = null;
@@ -45,6 +64,14 @@ export default class PgTree extends HTMLElement {
     this.$items.addEventListener('move', (e: any) => {
       e.stopPropagation();
       const selectedIdxsList = [...this.#selectedIndexes.values()] as number[][];
+      if (this.canMove && !this.canMove(
+        selectedIdxsList.map((idxs) => [...idxs]),
+        [...e.detail.indexes],
+        e.detail.position
+      )) {
+        this.$items.classList.toggle('dragging', false);
+        return;
+      }
       this.#batchMove(selectedIdxsList, e.detail.indexes, e.detail.position);
       this.dispatchEvent(new CustomEvent('move', {
         detail: { position: e.detail.position }
@@ -145,9 +172,13 @@ export default class PgTree extends HTMLElement {
           }
           return 0;
         });
-        toRemove.forEach((indexes: number[]) => this.#removeItem(indexes));
+        const removed = toRemove.map((indexes: number[]) => ({
+          indexes,
+          data: this.#removeItem(indexes),
+        }));
         this.#selectedIndexes.clear();
         this.#lastSelectedIndexes = null;
+        this.#dispatchRemove(removed);
         this.#dispatchSelect();
       }
     });
@@ -211,7 +242,14 @@ export default class PgTree extends HTMLElement {
     const deleteIndex = indexes[indexes.length - 1];
     const parentIndexes = indexes.slice(0, indexes.length - 1);
     const parent = parentIndexes.reduce((acc: any, i) => acc.items[i], this);
-    parent.items.splice(deleteIndex, 1);
+    const [removed] = parent.items.splice(deleteIndex, 1);
+    return removed;
+  }
+
+  #dispatchRemove(items: RemovedTreeItem[]) {
+    this.dispatchEvent(new CustomEvent('remove', {
+      detail: { items }
+    }));
   }
 
   #getItem(indexes: number[]) {
@@ -334,9 +372,12 @@ export default class PgTree extends HTMLElement {
     return {
       indexes,
       remove: () => {
-        this.#removeItem(indexes);
+        // Clear flags before removing, while the stored indexes are valid.
+        this.#selectedIndexes.forEach((idxs: any) => this.#getItem(idxs).selected = false);
+        const data = this.#removeItem(indexes);
         this.#selectedIndexes.clear();
         this.#lastSelectedIndexes = null;
+        this.#dispatchRemove([{ indexes, data }]);
         this.#dispatchSelect();
       },
       getData: () => this.#getItem(indexes),

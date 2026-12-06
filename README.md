@@ -29,11 +29,13 @@ npm run build
 
 ## Publish
 
-This project does not use the normal `npm publish`. Always run the script to build individual components.
+Publish from the repo root. Only `src/components` is included in the package, and the `exports` map in `package.json` resolves `@pictogrammers/components/pg/button` to `src/components/pg/button/button.ts`.
 
 ```bash
-npm run publish
+npm publish
 ```
+
+Run `npm pack --dry-run` to preview the package contents.
 
 ### Web Components
 

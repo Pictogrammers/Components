@@ -11,5 +11,6 @@ export const enum InputMode {
   Rectangle,
   RectangleOutline,
   Ellipse,
-  EllipseOutline
+  EllipseOutline,
+  Fill
 };

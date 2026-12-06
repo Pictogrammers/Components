@@ -9,3 +9,10 @@ import '@pictogrammers/components/pg/app';
 ```html
 <pg-app></pg-app>
 ```
+
+## Methods
+
+| Method       | Description |
+| ------------ | ----------- |
+| `showHome()` | Show the `home` slot (same as selecting the app icon). |
+| `hideHome()` | Hide the `home` slot and return to `main`. |

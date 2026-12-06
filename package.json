@@ -1,14 +1,22 @@
 {
-  "private": true,
   "name": "@pictogrammers/components",
   "type": "module",
-  "version": "0.5.20",
+  "version": "0.6.1",
   "license": "MIT",
   "author": "Austin Andrews",
+  "files": [
+    "src/components"
+  ],
+  "exports": {
+    "./pg/markdown": "./src/components/pg/markdown/index.ts",
+    "./pg/tooltip": "./src/components/pg/tooltip/index.ts",
+    "./pg/tree": "./src/components/pg/tree/index.ts",
+    "./pg/inputPixelEditor/utils/*": "./src/components/pg/inputPixelEditor/utils/*.ts",
+    "./pg/*": "./src/components/pg/*/*.ts"
+  },
   "scripts": {
     "start": "element-start",
     "build": "element-build",
-    "publish": "element-publish",
     "test": "vitest run"
   },
   "repository": {
@@ -26,7 +34,7 @@
   "devDependencies": {
     "@babel/plugin-proposal-decorators": "^7.29.7",
     "@pictogrammers/element": "^0.0.88",
-    "@pictogrammers/element-esbuild": "^0.0.33",
+    "@pictogrammers/element-esbuild": "^0.0.34",
     "@pictogrammers/fnt": "^1.2.0",
     "@pictogrammers/node-connector": "^0.9.11",
     "@rollup/plugin-babel": "^7.1.0",

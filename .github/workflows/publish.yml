@@ -20,7 +20,5 @@ jobs:
         npm install
         npm version patch
         git push
-        npm run publish
-        cd publish
         npm publish
         git status

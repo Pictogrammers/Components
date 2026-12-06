@@ -20,4 +20,20 @@ export default class PgApp extends HTMLElement {
     this.$logo.classList.toggle('selected');
     this.$home.classList.toggle('hide');
   }
+
+  /**
+   * Show the `home` slot over `main`.
+   */
+  showHome() {
+    this.$logo.classList.toggle('selected', true);
+    this.$home.classList.toggle('hide', false);
+  }
+
+  /**
+   * Hide the `home` slot, revealing `main`.
+   */
+  hideHome() {
+    this.$logo.classList.toggle('selected', false);
+    this.$home.classList.toggle('hide', true);
+  }
 }

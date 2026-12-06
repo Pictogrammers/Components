@@ -41,7 +41,8 @@ Each item in the `items` array follows this structure:
 - `rename` — item label edited inline
 - `menu` — right-click context menu requested
 - `action` — an action button clicked
-- `move` — drag-and-drop reorder completed
+- `move` — drag-and-drop reorder completed (the tree has already updated `items`)
+- `remove` — items removed via the `Delete` key or `item.remove()`; `{ items: [{ indexes, data }] }` with indexes as they were before removal, highest first
 
 ```typescript
 this.$tree.addEventListener('select', (e: any) => {
@@ -80,12 +81,33 @@ this.$tree.addEventListener('action', (e: any) => {
 
 ```typescript
 this.$tree.addEventListener('move', (e: any) => {
-  const { item, position } = e.detail;
+  const { position } = e.detail;
   // position is 'before' | 'after' | 'on'
-  this.selectedItems.forEach((selected: SelectedTreeItem) => {
-    selected.move(item, position);
+  // The selected items have already been moved in `items`.
+});
+```
+
+```typescript
+this.$tree.addEventListener('remove', (e: any) => {
+  const { items } = e.detail;
+  items.forEach(({ indexes, data }) => {
+    // react to the removed data
   });
 });
+```
+
+## Restricting Moves
+
+Set `canMove` to validate drag-and-drop. Returning `false` cancels the move and no `move` event fires.
+
+```typescript
+import PgTree, { TreeCanMove } from '@pictogrammers/components/pg/tree';
+
+// Only allow reordering siblings
+this.$tree.canMove = (items, target, position) => {
+  return position !== 'on'
+    && items.every((idxs) => idxs.length === target.length);
+};
 ```
 
 ## SelectedTreeItem API

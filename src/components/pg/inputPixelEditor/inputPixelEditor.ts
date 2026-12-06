@@ -165,6 +165,9 @@ export default class PgInputPixelEditor extends HTMLElement {
   #selectionPixels = new Map<string, number[]>(); // 'x,y', [x, y]
   #selection: number[][] = [];
   #export: number[][] = [];
+  // Color index currently painted on screen per cell (topmost visible
+  // layer). Lets #redraw skip cells that were and still are blank.
+  #display: number[][] = [];
   #grid: Grid = { vertical: [], horizontal: [] };
   #undoHistory: History[] = [];
   #redoHistory: History[] = [];
@@ -290,6 +293,7 @@ export default class PgInputPixelEditor extends HTMLElement {
       this.#layers = [];
       this.#data = [];
       this.#export = fillGrid(this.width, this.height);
+      this.#display = fillGrid(this.width, this.height);
       this.#selectionPreview = fillGrid(this.width, this.height);
       this.#selection = fillGrid(this.width, this.height);
       this.#reset = false;
@@ -338,6 +342,7 @@ export default class PgInputPixelEditor extends HTMLElement {
     // backfilled with 0 when growing, before anything reads from them.
     this.#data.forEach((layer) => this.#resizeGrid(layer, this.width, this.height));
     this.#resizeGrid(this.#export, this.width, this.height);
+    this.#resizeGrid(this.#display, this.width, this.height);
     this.#resizeGrid(this.#selection, this.width, this.height);
     this.#resizeGrid(this.#selectionPreview, this.width, this.height);
     // Drop selection pixels that now fall outside the canvas so the
@@ -351,28 +356,57 @@ export default class PgInputPixelEditor extends HTMLElement {
       this.$selectionPath.classList.toggle('hide', true);
     }
 
-    // Render individual pixels, topmost non-transparent layer wins. A cell
-    // with no color on any layer still needs #setPixel if #export disagrees,
-    // so it actually clears to background — e.g. after removeColor/moveColor
-    // zero out cells that used to hold paint. Skipping that check (instead
-    // of just unconditionally calling #setPixel for every blank cell) keeps
-    // the common case — most cells are already blank on both sides — as
-    // cheap as it was before, since #setPixel does real canvas work per call.
+    // Repaint every cell showing (or about to show) a color: the topmost
+    // visible layer wins. Cells blank both before and after are skipped,
+    // which keeps the common case cheap since #drawCell does real canvas
+    // work per call. Cells that were painted but are now blank (removed
+    // color, hidden layer, removed layer) still get cleared to background.
+    let exportChanged = false;
     for (let y = 0; y < this.height; y++) {
       for (let x = 0; x < this.width; x++) {
-        let painted = false;
-        for (let l = this.#data.length - 1; l >= 0; l--) {
-          if (this.#data[l][y][x] !== 0) {
-            this.#setPixel(x, y, this.#data[l][y][x], [l]);
-            painted = true;
-            break;
-          }
+        if (this.#getDisplayColor(x, y) !== 0 || this.#display[y][x] !== 0) {
+          this.#drawCell(x, y);
         }
-        if (!painted && this.#export[y][x] !== 0) {
-          this.#setPixel(x, y, 0, [this.#layer[0]]);
+        if (this.#updateExport(x, y)) {
+          exportChanged = true;
         }
       }
     }
+    if (exportChanged) {
+      this.#delayedChange();
+    }
+  }
+
+  #isLayerVisible(layerIndex: number) {
+    // Layers without metadata (e.g. applyTemplate) are always visible.
+    return this.#layers[layerIndex]?.visible !== false;
+  }
+
+  /**
+   * Color index shown on screen at x, y: topmost visible non-empty layer.
+   */
+  #getDisplayColor(x: number, y: number) {
+    for (let l = this.#data.length - 1; l >= 0; l--) {
+      if (!this.#isLayerVisible(l)) { continue; }
+      const color = this.#data[l][y][x];
+      if (color !== 0) {
+        return color;
+      }
+    }
+    return 0;
+  }
+
+  /**
+   * Active layers can only be drawn on when they exist, are visible and
+   * are not locked.
+   */
+  #canEditActiveLayers() {
+    if (this.#data.length === 0) { return false; }
+    return this.#layer.every((index) => {
+      if (index < 0 || index >= this.#data.length) { return false; }
+      const layer = this.#layers[index];
+      return !layer || (layer.visible !== false && !layer.locked);
+    });
   }
 
   #handleChange() {
@@ -447,13 +481,31 @@ export default class PgInputPixelEditor extends HTMLElement {
       return;
       // throw new Error(`Invalid y; ${y} > ${this.height} or ${x} < 0`);
     }
+    // Verify this is the only place setting pixel data!
+    layers.forEach((layer) => {
+      this.#data[layer][y][x] = color;
+    });
+    this.#drawCell(x, y);
+    this.#updateExport(x, y);
+    this.#delayedChange();
+  }
+
+  /**
+   * Paint a single cell with whatever the topmost visible layer holds. A
+   * pixel painted on a lower (or hidden) layer therefore never covers a
+   * visible pixel above it.
+   */
+  #drawCell(x: number, y: number) {
+    const color = this.#getDisplayColor(x, y);
+    this.#display[y][x] = color;
+    const [, , , alpha] = this.#colors[color] ?? [0, 0, 0, 0];
     const totalSize = this.size + this.gridSize;
     // Edit Layer
     this.#context.clearRect(x * totalSize, y * totalSize, this.size, this.size);
     this.#editLayerContext.clearRect(x * totalSize, y * totalSize, this.size, this.size);
     this.#noEditLayerContext.clearRect(x * totalSize, y * totalSize, this.size, this.size);
     // Edit layer
-    if (this.#colors[color][3] !== 0) {
+    if (alpha !== 0) {
       this.#editLayerContext.fillStyle = WHITE;
       this.#editLayerContext.fillRect(
         x * totalSize - (this.gridSize) + 1,
@@ -465,7 +517,7 @@ export default class PgInputPixelEditor extends HTMLElement {
       this.#editLayerContext.fillRect(x * totalSize + 1, y * totalSize + 1, this.size - 2, this.size - 2);
     }
     // No Edit layer
-    if (this.#colors[color][3] !== 0) {
+    if (alpha !== 0) {
       this.#noEditLayerContext.fillStyle = toColor(this.#colors[color]);
       this.#noEditLayerContext.fillRect(x * totalSize, y * totalSize, this.size, this.size);
     }
@@ -481,12 +533,6 @@ export default class PgInputPixelEditor extends HTMLElement {
       x * totalSize, y * totalSize, this.size + 2, this.size + 2,
       x * totalSize, y * totalSize, this.size + 2, this.size + 2
     );
-    // Verify this is the only place setting pixel data!
-    layers.forEach((layer) => {
-      this.#data[layer][y][x] = color;
-    });
-    this.#updateExport(x, y);
-    this.#delayedChange();
   }
 
   #setPixelAll() {
@@ -497,9 +543,13 @@ export default class PgInputPixelEditor extends HTMLElement {
     }
   }
 
+  /**
+   * Indexes of layers included in the export: flagged for export
+   * (not `exclude`) and currently visible (not `hidden`).
+   */
   getExportLayerIndexes() {
     return this.#layers.reduce((arr: any, layer: any, index: number) => {
-      if (layer.export) {
+      if (layer.export && layer.visible !== false) {
         arr.push(index);
       }
       return arr;
@@ -510,6 +560,7 @@ export default class PgInputPixelEditor extends HTMLElement {
    * Update cached export grid for performance.
    * @param x X
    * @param y Y
+   * @returns true when the cached export color changed
    */
   #updateExport(x: number, y: number) {
     let color = 0;
@@ -521,7 +572,9 @@ export default class PgInputPixelEditor extends HTMLElement {
         break;
       }
     }
+    const changed = this.#export[y][x] !== color;
     this.#export[y][x] = color;
+    return changed;
   }
 
   #setPreview(pixels: Pixel[], previousX: number, previousY: number) {
@@ -724,6 +777,7 @@ export default class PgInputPixelEditor extends HTMLElement {
         }
         break;
       case 'Delete':
+        if (!this.#canEditActiveLayers()) { break; }
         this.#selectionPixels.forEach(([x, y]) => {
           this.#setPixel(x, y, 0);
         });
@@ -802,6 +856,16 @@ export default class PgInputPixelEditor extends HTMLElement {
       event.stopPropagation();
       return;
     }
+    if (this.#data.length === 0) { return; }
+    // Locked or hidden layers can still be selected from, never drawn on.
+    const isSelectMode = this.#inputMode === InputMode.Cursor
+      || this.#inputMode === InputMode.SelectRectangle
+      || this.#inputMode === InputMode.SelectEllipse
+      || this.#inputMode === InputMode.SelectLasso
+      || this.#inputMode === InputMode.SelectMagicWand;
+    if (!isSelectMode && !this.#canEditActiveLayers()) {
+      return;
+    }
     // Update Modifiers
     this.#isAlt = event.altKey;
     this.#isCtrl = event.ctrlKey;
@@ -848,6 +912,9 @@ export default class PgInputPixelEditor extends HTMLElement {
         this.#inputStamp.forEach((point) => {
           this.#setPixel(newX + point[0], newY + point[1], color);
         });
+        break;
+      case InputMode.Fill:
+        this.fill(newX, newY, color);
         break;
     }
     // track movement
@@ -1383,6 +1450,38 @@ export default class PgInputPixelEditor extends HTMLElement {
     this.#inputMode = InputMode.EllipseOutline;
   }
 
+  inputModeFill() {
+    this.#inputMode = InputMode.Fill;
+  }
+
+  /**
+   * Flood fill the area of matching color connected (up, down, left,
+   * right) to x, y on the active layer. With an active selection only
+   * selected pixels are filled, and only when x, y is inside it.
+   * @param x X
+   * @param y Y
+   * @param color Color index, defaults to the active draw color
+   * @returns Number of pixels changed
+   */
+  fill(x: number, y: number, color: number = this.#color) {
+    if (x < 0 || x >= this.width || y < 0 || y >= this.height) { return 0; }
+    if (!this.#canEditActiveLayers()) { return 0; }
+    const layer = this.#data[this.#layer[0]];
+    const startColor = layer[y][x];
+    if (startColor === color) { return 0; }
+    const hasSelection = this.hasSelection();
+    if (hasSelection && this.#selection[y][x] !== 1) { return 0; }
+    // Outside the selection counts as a boundary.
+    const grid = hasSelection
+      ? layer.map((row, rowY) => row.map((value, rowX) => this.#selection[rowY][rowX] === 1 ? value : -1))
+      : layer;
+    const pixels = getFloodFill(grid, x, y, [startColor]);
+    pixels.forEach(([fillX, fillY]) => {
+      this.#setPixel(fillX, fillY, color);
+    });
+    return pixels.length;
+  }
+
   async getJson(options: FileOptions = {}): Promise<File> {
     const file: File = {
       width: this.width,
@@ -1607,7 +1706,8 @@ export default class PgInputPixelEditor extends HTMLElement {
       // (exclude: false) ends up marked excluded.
       export: !(optional.exclude ?? false),
       locked: optional.locked ?? false,
-      visible: optional.hidden ?? true,
+      // Same inversion as `exclude`: `hidden: false` means visible.
+      visible: !(optional.hidden ?? false),
       opacity: optional.opacity ?? 1,
     });
     // short hand for initial data: `data` is this new layer's own color
@@ -1643,11 +1743,96 @@ export default class PgInputPixelEditor extends HTMLElement {
   }
 
   /**
-   * Remove layer.
+   * Remove layer. Pixel data and layer properties are removed together
+   * and the active layer selection is shifted to match.
    * @param index Layer index to remove
    */
-  removeLayer(index) {
+  removeLayer(index: number) {
+    if (index < 0 || index >= this.#data.length) { return; }
     this.#data.splice(index, 1);
+    this.#layers.splice(index, 1);
+    this.#layer = this.#layer
+      .filter((layer) => layer !== index)
+      .map((layer) => layer > index ? layer - 1 : layer);
+    if (this.#layer.length === 0) {
+      this.#layer = [Math.max(0, Math.min(index, this.#data.length - 1))];
+    }
+    this.#redraw();
+  }
+
+  /**
+   * Reorder a layer. Index 0 is the bottom layer. The active layer
+   * selection follows the layers it pointed to.
+   * @param startIndex Current layer index
+   * @param endIndex Target layer index
+   */
+  moveLayer(startIndex: number, endIndex: number) {
+    if (startIndex === endIndex) { return; }
+    if (startIndex < 0 || endIndex < 0
+      || startIndex >= this.#data.length || endIndex >= this.#data.length) {
+      return;
+    }
+    const [data] = this.#data.splice(startIndex, 1);
+    this.#data.splice(endIndex, 0, data);
+    const [layer] = this.#layers.splice(startIndex, 1);
+    this.#layers.splice(endIndex, 0, layer);
+    const mapIndex = (value: number) => {
+      if (value === startIndex) { return endIndex; }
+      if (startIndex < endIndex && value > startIndex && value <= endIndex) { return value - 1; }
+      if (startIndex > endIndex && value >= endIndex && value < startIndex) { return value + 1; }
+      return value;
+    };
+    this.#layer = this.#layer.map(mapIndex);
+    this.#redraw();
+  }
+
+  /**
+   * Get a layer's properties, in the same shape `addLayer` accepts.
+   * @param index Layer index
+   */
+  getLayer(index: number) {
+    const layer = this.#layers[index];
+    if (!layer) { return null; }
+    return {
+      name: layer.name,
+      type: layer.type,
+      exclude: !layer.export,
+      locked: layer.locked,
+      hidden: !layer.visible,
+      opacity: layer.opacity,
+    };
+  }
+
+  /**
+   * Update a layer's properties. Changing `hidden` or `exclude` repaints
+   * the canvas and the cached export.
+   * @param index Layer index
+   * @param options Properties to change
+   */
+  updateLayer(index: number, options: Partial<Omit<AddLayerOptions, 'type' | 'data'>>) {
+    const layer = this.#layers[index];
+    if (!layer) { return; }
+    let repaint = false;
+    if (options.name !== undefined) {
+      layer.name = options.name;
+    }
+    if (options.locked !== undefined) {
+      layer.locked = options.locked;
+    }
+    if (options.opacity !== undefined) {
+      layer.opacity = options.opacity;
+    }
+    if (options.hidden !== undefined && layer.visible !== !options.hidden) {
+      layer.visible = !options.hidden;
+      repaint = true;
+    }
+    if (options.exclude !== undefined && layer.export !== !options.exclude) {
+      layer.export = !options.exclude;
+      repaint = true;
+    }
+    if (repaint) {
+      this.#redraw();
+    }
   }
 
   /**
