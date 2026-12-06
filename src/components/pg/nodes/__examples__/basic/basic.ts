@@ -73,6 +73,7 @@ export default class XPgNodesBasic extends HTMLElement {
   @Part() $play: HTMLButtonElement;
   @Part() $pause: HTMLButtonElement;
   @Part() $restart: HTMLButtonElement;
+  @Part() $clearState: HTMLButtonElement;
   @Part() $fullscreen: HTMLButtonElement;
 
   @Local('nodes.basic') store = new Map<string, any>([
@@ -729,6 +730,7 @@ export default class XPgNodesBasic extends HTMLElement {
     this.$play.addEventListener('click', this.#handlePlay.bind(this));
     this.$pause.addEventListener('click', () => this.$script.pause());
     this.$restart.addEventListener('click', this.#handleRestart.bind(this));
+    this.$clearState.addEventListener('click', this.#handleClearState.bind(this));
     this.$save.addEventListener('click', this.#handleSave.bind(this));
     this.$open.addEventListener('click', this.#handleOpen.bind(this));
     this.$new.addEventListener('click', this.#handleNew.bind(this));
@@ -777,6 +779,12 @@ export default class XPgNodesBasic extends HTMLElement {
   #handleRestart(_e: CustomEvent) {
     this.$script.restart();
     this.$log.replaceChildren();
+    this.#renderState();
+  }
+
+  // Empties the state only; a debug run in progress keeps going.
+  #handleClearState(_e: MouseEvent) {
+    this.$script.state.clear();
     this.#renderState();
   }
 
