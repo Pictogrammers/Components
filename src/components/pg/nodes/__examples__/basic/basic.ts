@@ -11,6 +11,44 @@ import PgNodeEditorLink from 'components/pg/nodeEditorLink/nodeEditorLink';
 import PgNodeEditorEnum from 'components/pg/nodeEditorEnum/nodeEditorEnum';
 import { KeyStore } from './keystore';
 
+// Hardcoded state keys suggested by the "Key" fields
+const KEY_NAMES = [
+  'dipper-pines',
+  'mabel-pines',
+  'stan-pines',
+  'ford-pines',
+  'soos-ramirez',
+  'wendy-corduroy',
+  'gideon-gleeful',
+  'bill-cipher',
+  'pacifica-northwest',
+  'old-man-mcgucket',
+  'robbie-valentino',
+  'candy-chiu',
+  'grenda',
+  'waddles',
+  'blendin-blandin',
+  'lazy-susan',
+  'sheriff-blubs',
+  'deputy-durland',
+  'toby-determined',
+  'tyler-cutebiker',
+];
+
+// Key field oninput: key names containing the typed text
+function suggestKeys(value: string): string[] {
+  const query = value.trim().toLowerCase();
+  if (query === '') {
+    return [];
+  }
+  return KEY_NAMES.filter((name) => name.includes(query));
+}
+
+// Key field onvalidate: null when valid, otherwise the message to show
+function validateKey(value: string): string | null {
+  return value.trim() === '' ? 'Required' : null;
+}
+
 @Component({
   selector: 'x-pg-nodes-basic',
   template,
@@ -68,6 +106,8 @@ export default class XPgNodesBasic extends HTMLElement {
         label: 'Key',
         editor: 'Text',
         value: '',
+        oninput: suggestKeys,
+        onvalidate: validateKey,
       }],
       nodes: [{
         key: 't',
@@ -88,6 +128,8 @@ export default class XPgNodesBasic extends HTMLElement {
         label: 'Key',
         editor: 'Text',
         value: '',
+        oninput: suggestKeys,
+        onvalidate: validateKey,
       }, {
         key: 'value',
         label: 'Value',
@@ -126,6 +168,8 @@ export default class XPgNodesBasic extends HTMLElement {
         label: 'Key',
         editor: 'Text',
         value: '',
+        oninput: suggestKeys,
+        onvalidate: validateKey,
       }, {
         key: 'value',
         label: 'Value',
@@ -150,6 +194,8 @@ export default class XPgNodesBasic extends HTMLElement {
         label: 'Key',
         editor: 'Text',
         value: '',
+        oninput: suggestKeys,
+        onvalidate: validateKey,
       }, {
         key: 'value',
         label: 'Level',
@@ -176,6 +222,8 @@ export default class XPgNodesBasic extends HTMLElement {
         label: 'Key',
         editor: 'Text',
         value: '',
+        oninput: suggestKeys,
+        onvalidate: validateKey,
       }, {
         key: 'value',
         label: 'Mode',
@@ -204,6 +252,8 @@ export default class XPgNodesBasic extends HTMLElement {
         label: 'Key',
         editor: 'Text',
         value: '',
+        oninput: suggestKeys,
+        onvalidate: validateKey,
       }, {
         key: 'value',
         label: 'Value',
@@ -234,6 +284,8 @@ export default class XPgNodesBasic extends HTMLElement {
         label: 'Key',
         editor: 'Text',
         value: '',
+        oninput: suggestKeys,
+        onvalidate: validateKey,
       }, {
         key: 'value',
         label: 'Value',
@@ -263,6 +315,8 @@ export default class XPgNodesBasic extends HTMLElement {
         label: 'Key',
         editor: 'Text',
         value: '',
+        oninput: suggestKeys,
+        onvalidate: validateKey,
       }, {
         key: 'value',
         label: 'Value',
@@ -292,6 +346,8 @@ export default class XPgNodesBasic extends HTMLElement {
         label: 'Key',
         editor: 'Text',
         value: '',
+        oninput: suggestKeys,
+        onvalidate: validateKey,
       }, {
         key: 'value',
         label: 'Value',
@@ -321,6 +377,8 @@ export default class XPgNodesBasic extends HTMLElement {
         label: 'Key',
         editor: 'Text',
         value: '',
+        oninput: suggestKeys,
+        onvalidate: validateKey,
       }, {
         key: 'value',
         label: 'Value',
@@ -422,6 +480,8 @@ export default class XPgNodesBasic extends HTMLElement {
         label: 'Key',
         editor: 'Text',
         value: '',
+        oninput: suggestKeys,
+        onvalidate: validateKey,
       }],
       nodes: [{
         key: 't',
@@ -443,6 +503,8 @@ export default class XPgNodesBasic extends HTMLElement {
         label: 'Key',
         editor: 'Text',
         value: '',
+        oninput: suggestKeys,
+        onvalidate: validateKey,
       }],
       nodes: [{
         key: 't',

@@ -14,6 +14,9 @@ export default class PgNodeInputText extends HTMLElement {
   @Prop() value: string = '';
   @Prop() name: string = '';
   @Prop() removable: boolean = false;
+  // Validation message, '' when valid. Shown by the parent editor; here it
+  // marks the field invalid for styling and assistive tech.
+  @Prop() error: string = '';
 
   @Part() $input: HTMLInputElement;
   @Part() $remove: HTMLButtonElement;
@@ -82,6 +85,17 @@ export default class PgNodeInputText extends HTMLElement {
     }
     if (changes.removable) {
       this.$remove.classList.toggle('hide', !this.removable);
+    }
+    if (changes.error) {
+      const invalid = !!this.error;
+      this.$input.classList.toggle('invalid', invalid);
+      if (invalid) {
+        this.$input.setAttribute('aria-invalid', 'true');
+        this.$input.setAttribute('aria-description', this.error);
+      } else {
+        this.$input.removeAttribute('aria-invalid');
+        this.$input.removeAttribute('aria-description');
+      }
     }
   }
 

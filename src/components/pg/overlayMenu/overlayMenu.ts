@@ -75,9 +75,10 @@ export default class PgOverlayMenu extends PgOverlay {
   }
 
   #toggle(e: ToggleEvent) {
+    // Light dismiss (a click elsewhere): focus stays where the user clicked.
+    // Selecting and Escape return focus to the source in their own handlers.
     if (e.newState === 'closed') {
       this.close();
-      this.source?.focus();
     }
   }
 

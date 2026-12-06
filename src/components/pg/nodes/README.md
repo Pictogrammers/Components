@@ -166,6 +166,22 @@ args: [{
 }]
 ```
 
+#### Suggestions and validation (`Text` editor)
+
+- `oninput: (value) => string[]` returns suggestions for the typed text. They show under the field without taking focus; `ArrowDown` moves into the list, `Enter` picks, `Escape` closes, typing goes back to the field.
+- `onvalidate: (value) => string | null` runs on input, on change, and for the initial value. Return `null` when valid, or a message. The message floats below the field (the node keeps its height) and shows while the field is hovered or focused; the field gets a red outline while invalid.
+
+```typescript
+args: [{
+  key: 'key',
+  label: 'Key',
+  editor: 'Text',
+  value: '',
+  oninput: (value) => keys.filter((key) => key.includes(value.toLowerCase())),
+  onvalidate: (value) => value.trim() === '' ? 'Required' : null,
+}]
+```
+
 #### String args
 
 String args can read state with `${state.get('key')}`, ex: `Health is ${state.get('health')}`. Only that form is replaced. Args are data, so nothing else in them is evaluated and backslashes are kept as typed.

@@ -344,10 +344,14 @@ export default class PgNodes extends HTMLElement {
             if (nodeType.args) {
               $item.fields = nodeType.args.map((arg: any) => {
                 // Extra arg keys are editor config, ex: options (Enum), min/max/step (Range)
-                const { key, label, editor, value: defaultValue, ...config } = arg;
+                const { key, label, editor, value: defaultValue, oninput, onvalidate, ...config } = arg;
                 const value = item.args?.[key] ?? defaultValue;
                 return {
                   ...config,
+                  // oninput / onvalidate are native event handler names on
+                  // elements, so editors receive them as suggest / validate
+                  ...(typeof oninput === 'function' && { suggest: oninput }),
+                  ...(typeof onvalidate === 'function' && { validate: onvalidate }),
                   label,
                   // No value at all: leave the editor's own typed default
                   ...(value !== undefined && { value }),

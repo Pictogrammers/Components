@@ -40,6 +40,12 @@
   z-index: 1;
 }
 
+/* Invalid: red outline so it is noticed; focus keeps the blue ring while
+   the message is shown below the field. */
+[part=input].invalid:not(:focus) {
+  outline-color: var(--pg-node-input-text-invalid-color, #e5484d);
+}
+
 [part=input]:hover + button:not(.hide),
 [part=input]:focus + button:not(.hide) {
   display: flex;
