@@ -1743,6 +1743,35 @@ export default class PgInputPixelEditor extends HTMLElement {
   }
 
   /**
+   * Replace a layer's pixels. Takes one layer's entry from getData() (its
+   * list of color groups) and only repaints cells that change, so it is
+   * cheap enough for undo/redo.
+   * @param index Layer index
+   * @param layerColorGroups Color groups, ex: `[{ color: 1, path: 'M0 0h1v1h-1z' }]`
+   */
+  setLayerData(index: number, layerColorGroups: { color: number; path: string }[]) {
+    const layer = this.#data[index];
+    if (!layer || this.#layers[index]?.type === 'reference') { return; }
+    const grid = fillGrid(this.width, this.height);
+    layerColorGroups.forEach(({ color, path }) => {
+      maskToBitmap(path, this.width, this.height).forEach((row, y) => {
+        row.forEach((value, x) => {
+          if (value !== 0) {
+            grid[y][x] = color;
+          }
+        });
+      });
+    });
+    for (let y = 0; y < this.height; y++) {
+      for (let x = 0; x < this.width; x++) {
+        if (layer[y][x] !== grid[y][x]) {
+          this.#setPixel(x, y, grid[y][x], [index]);
+        }
+      }
+    }
+  }
+
+  /**
    * Remove layer. Pixel data and layer properties are removed together
    * and the active layer selection is shifted to match.
    * @param index Layer index to remove

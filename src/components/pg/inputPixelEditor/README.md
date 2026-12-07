@@ -52,6 +52,7 @@ See usage for each method below.
 | `setJson(json)` | -        | Set JSON file. |
 | `getData()` | -           | Get layer data as paths by color. |
 | `setData(data)` | -           | Set layer data from paths. |
+| `setLayerData(index, data)` | - | Replace one layer's pixels with one entry of `getData()`. Only changed cells repaint. |
 | `reset()` | -  | Reset canvas and data. |
 | `clear()` | -  | Clear all pixel data (deprecated, will be removed). |
 | `applyTemplate(grid)` | -  | Replace all data with a single-layer 2d color-index grid. |
