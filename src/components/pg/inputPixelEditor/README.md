@@ -31,6 +31,10 @@ import PgInputPixelEditor, {
 | ------------- | -------- | ----------- |
 | `change`      |          | `{ detail: { export } }` — debounced, fires 1 second after the last edit |
 | `selectlayer` |          | `{ detail: { color, index } }` — fired in cursor input mode |
+| `pickcolor`   |          | `{ detail: { color } }` — eyedropper or Alt+click picked a color index |
+| `guideschange` |         | `{ detail: { guides } }` — a guide was added, moved or removed in grid editing |
+| `namedlinechange` |      | `{ detail: { name, value, lines } }` — a named line was moved in grid editing |
+| `grideditingchange` |    | `{ detail: { editing } }` — Escape ended grid editing (not fired by `setGridEditing()`) |
 | `debug`       |          | `{ detail: { x, y, width, height, canvas, context, baseLayer, editLayer, noEditLayer, previewLayer } }` — internal layers for debugging previews |
 | `reference`   |          | `{ detail: { id, callback } }` (not yet implemented) |
 
@@ -104,11 +108,21 @@ See usage for each method below.
 | `removeColor(index)` | -    | Remove a color by index. |
 | `moveColor(startIndex, endIndex)` | -    | Move a color (not yet implemented). |
 | `mergeColor(fromIndex, toIndex)` | -    | Merge one color into another (not yet implemented). |
-| `rotateClockwise()` | -    | Rotate active layer 90° clockwise. |
-| `rotateCounterclockwise()` | -    | Rotate active layer 90° counter-clockwise. |
-| `move(x, y)` | -  | Translate active layer by x/y pixels. |
-| `flipHorizontal()` | -  | Flip active layer horizontally. |
-| `flipVertical()` | -  | Flip active layer vertically. |
+| `rotateClockwise()` | -    | Rotate the selection (or the whole active layer without one) 90° clockwise around its center. Returns `false` when the layer is locked or hidden. |
+| `rotateCounterclockwise()` | -    | Rotate the selection (or active layer) 90° counter-clockwise. |
+| `move(x, y)` | -  | Translate the whole active layer by x/y pixels. Pixels moved off the canvas are lost. |
+| `flipHorizontal()` | -  | Flip the selection (or active layer) left to right. Returns `false` when the layer is locked or hidden. |
+| `flipVertical()` | -  | Flip the selection (or active layer) top to bottom. |
+| `setSymmetry(mode)` | -  | Mirror drawing tools across the canvas center: `none`, `horizontal` (left/right), `vertical` (top/bottom) or `both`. A guide line shows the axis. |
+| `getSymmetry()` | -  | Current symmetry mode. |
+| `setGuides(guides)` / `getGuides()` | -  | Guides relative to an edge, `{ edge: 'top' \| 'right' \| 'bottom' \| 'left', offset }[]`. See [Grid](#grid). |
+| `addGuide(edge, offset)` | -  | Add a guide. Returns its index, or `-1` when invalid. |
+| `removeGuide(index)` | -  | Remove a guide. |
+| `setNamedLines(lines)` / `getNamedLines()` | -  | Labeled horizontal lines, `{ name, label?, value, color? }[]`. |
+| `setGridVisible(visible)` / `getGridVisible()` | -  | Show guides and named lines (default `true`). Grid editing always shows them. |
+| `setGridEditing(editing)` / `getGridEditing()` | -  | Add, move and remove guides and move named lines. Drawing is off meanwhile. |
+| `setNamedLineSide(side)` | -  | Named line handles on `left`, `right` or `auto` (default: left unless cut off there). |
+| `inputModeEyedropper()` | -  | Input Mode Eyedropper. Click to use the color shown at that pixel (see `pickcolor`). Alt+click does the same with any drawing tool. |
 | `invert()` | -  | Invert active layer (2-color only). |
 | `outline(include?)` | -  | Draw outline around active layer with selected color. |
 | `glow(include?)` | -  | Draw glow (outer outline) with selected color. |
@@ -119,7 +133,7 @@ See usage for each method below.
 | `hasSelection()` | -  | Returns true when pixels are selected. |
 | `getSelection()` | -  | Get selection pixels (not yet implemented). |
 | `clearSelection()` | -  | Deselect all pixels. |
-| `moveSelection(x, y)` | -    | Translate selection and its pixels by x/y. |
+| `moveSelection(x, y)` | -    | Translate the selection and its pixels by x/y on the active layer. Empty selected pixels don't erase what they move over. Dragging from inside a selection with a select tool does the same. |
 
 ### `getJson(options)` Method
 
@@ -158,6 +172,16 @@ Debounced — fires 1 second after the last edit. The detail contains the cached
 ```typescript
 this.$input.addEventListener('change', (e: any) => {
   const { export: grid } = e.detail;
+});
+```
+
+### `pickcolor`
+
+Fired when the eyedropper (or Alt+click) picks a color. The editor already draws with it; update any palette UI.
+
+```typescript
+this.$input.addEventListener('pickcolor', (e: any) => {
+  const { color } = e.detail; // color index
 });
 ```
 
@@ -203,6 +227,8 @@ The wrapper is focusable (`tabindex="0"`); shortcuts apply while the editor has 
 | `Ctrl + V` | Paste clipboard PNG / easel JSON (work in progress — currently logs metadata only). |
 | `Ctrl + Z` | Undo. |
 | `Ctrl + Shift + Z` / `Ctrl + Y` | Redo. |
+
+Grid editing has its own keys, see [Grid Editing](#grid-editing).
 
 ## JSON Format
 
@@ -358,44 +384,64 @@ this.$input.addEventListener('reference', (e: any) => {
 
 ## Grid
 
-Grids seperate the frame into regions. The vertical and horizontal lines can be assigned a unique color often used in fonts.
+Two kinds of lines can be drawn over the canvas. Both sit on the gaps between pixels and are positioned in grid lines: `0` is the top (or left) edge, `height` (or `width`) the bottom (or right) edge, and `n` the line between row (or column) `n - 1` and `n`.
 
-Grid lines on 0 or when equal or greater than to width/height are deleted. Applying a grid or resizing a frame will result in an error. Errors are handled by the consumer via the `error` event. `errorType: 'grid'`.
+The editor only shows and edits them. Store them yourself and listen for the change events below; the `set*` methods never dispatch events.
 
-```text
-0, 0 | 1, 0 | 2, 0
-0, 1 | 1, 1 | 2, 1
-0, 2 | 1, 2 | 2, 2
+### Guides
+
+Guides are kept a fixed distance from one edge, so they follow that edge when the canvas is resized. `top` and `bottom` guides are horizontal, `left` and `right` guides vertical. Guides pushed past the canvas by a resize are kept but not shown.
+
+```typescript
+this.$input.setGuides([
+  { edge: 'top', offset: 2 },     // 2 lines down from the top
+  { edge: 'right', offset: 1 },   // 1 line in from the right
+]);
+this.$input.addEventListener('guideschange', (e: any) => {
+  const { guides } = e.detail; // full list, copied
+});
 ```
 
-An example of a 9 segment grid for instance. Negative values offset from the right or bottom.
+### Named Lines
 
-> Note: When configuring exports all grid colors with `color: 0` will be visible.
+Named lines are labeled horizontal lines, `value` lines from the top, ex: the shared lines of a font. They default to `--pg-input-pixel-editor-line-color` (pink) and can set their own `color`.
 
-```json
-{
-  "grid": [{
-    "vertical": [
-      { "offset": 10, "color": 0 },
-      { "offset": -10, "color": 0 }
-    ],
-    "horizontal": [
-      { "offset": 10, "color": 0 },
-      { "offset": -10, "color": 0 }
-    ]
-  }]
-}
+```typescript
+this.$input.setNamedLines([
+  { name: 'capHeight', label: 'Cap Height', value: 3 },
+  { name: 'baseline', label: 'Baseline', value: 10 },
+]);
+this.$input.addEventListener('namedlinechange', (e: any) => {
+  const { name, value, lines } = e.detail;
+  // ex: apply the new value to every other editor sharing the line
+});
 ```
 
-Specific grid colors are configured on the editor level and do not persist in this input component. In a font the first 5 colors are reserved for the below lines.
+### Grid Editing
 
-- `1` - Ascender Line
-- `2` - Cap Line
-- `3` - Median / Mean line
-- `4` - Baseline
-- `5` - Decender Line
+`setGridEditing(true)` turns drawing off and shows:
+
+- A ruler along each edge. Drag from one into the canvas to add a guide relative to that edge, or click it to add one a line in.
+- Guides that can be dragged. Dropping one on (or past) an edge removes it.
+- A triangle handle with the label and value at the end of each named line. Drag it to move the line, from `0` to `height`. Handles of lines too close to fit one above the other sit side by side. Handles sit on the left unless the nearest scroll container (or page) would cut them off there; see `setNamedLineSide()`.
+
+Click a guide or handle to select it, then use the keys below. Clicking the canvas deselects it.
+
+| Keys | Description |
+| ---- | ----------- |
+| `Arrow Keys` | Move the selected guide or named line by 1. Keys stop a guide one line inside the edge. |
+| `Shift + Arrow Keys` | Move by 10. |
+| `Delete` / `Backspace` | Remove the selected guide. Named lines can't be removed here. |
+| `Escape` | Cancel a drag in progress, otherwise end grid editing (dispatches `grideditingchange`). Works without focus; ignored in text fields, open popovers and modals. |
+
+| CSS Variable | Default | Description |
+| ------------ | ------- | ----------- |
+| `--pg-input-pixel-editor-line-color` | `rgb(232 62 140)` | Named lines. |
+| `--pg-input-pixel-editor-guide-color` | `rgb(0 150 220)` | Guides. |
 
 ### Repeating Grids
+
+> Not yet implemented.
 
 A repeating grid is useful for tilesets and can be represented as.
 - `offset` can be optional or null when `step` is defined.

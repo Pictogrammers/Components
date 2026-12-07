@@ -51,8 +51,218 @@ path.preview {
   stroke: rgb(0 96 255);
 }
 
+path.guide {
+  stroke: var(--pg-input-pixel-editor-symmetry-color, rgb(232 62 140 / 0.8));
+  stroke-dasharray: none;
+  animation: none;
+}
+
 path.hide {
   display: none;
+}
+
+/* Grid lines */
+
+[part="wrapper"].grid-editing {
+  /* Handles and rulers sit outside the canvas, above neighbors. */
+  z-index: 2;
+}
+
+[part="grid"] {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  font-family: var(--pg-font-family, sans-serif);
+}
+
+[part="grid"].hide {
+  display: none;
+}
+
+[part="grid"] .guide {
+  position: absolute;
+  --pg-guide-color: var(--pg-input-pixel-editor-guide-color, rgb(0 150 220));
+}
+
+[part="grid"] .guide.horizontal {
+  left: 0;
+  right: 0;
+  height: 9px;
+  margin-top: -4.5px;
+}
+
+[part="grid"] .guide.vertical {
+  top: 0;
+  bottom: 0;
+  width: 9px;
+  margin-left: -4.5px;
+}
+
+[part="grid"] .guide::before {
+  content: '';
+  position: absolute;
+  background: var(--pg-guide-color);
+}
+
+[part="grid"] .guide.horizontal::before {
+  left: 0;
+  right: 0;
+  top: 4px;
+  height: 1px;
+}
+
+[part="grid"] .guide.vertical::before {
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 1px;
+}
+
+[part="grid"].editing .guide {
+  pointer-events: auto;
+}
+
+[part="grid"].editing .guide.horizontal {
+  cursor: row-resize;
+}
+
+[part="grid"].editing .guide.vertical {
+  cursor: col-resize;
+}
+
+[part="grid"] .guide:hover::before,
+[part="grid"] .guide.selected::before {
+  box-shadow: 0 0 0 1px var(--pg-guide-color);
+}
+
+[part="grid"] .guide.removing::before {
+  opacity: 0.35;
+  box-shadow: none;
+}
+
+.line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  margin-top: -0.5px;
+  --pg-line-color: var(--pg-input-pixel-editor-line-color, rgb(232 62 140));
+  background: var(--pg-line-color);
+}
+
+/* Lines reach past any handles side by side with theirs. */
+.editing .line.left {
+  left: calc(-12px - var(--pg-handle-offset, 0px));
+}
+
+.editing .line.right {
+  right: calc(-12px - var(--pg-handle-offset, 0px));
+}
+
+.line.selected {
+  box-shadow: 0 0 0 0.5px var(--pg-line-color);
+}
+
+.handle {
+  position: absolute;
+  /* Above lines passing behind to reach handles further out. */
+  z-index: 1;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  transform: translateY(-50%);
+  pointer-events: auto;
+  cursor: ns-resize;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--pg-line-color);
+  user-select: none;
+  touch-action: none;
+}
+
+.left .handle {
+  right: 100%;
+  flex-direction: row-reverse;
+}
+
+.right .handle {
+  left: 100%;
+}
+
+.handle .triangle {
+  width: 0;
+  height: 0;
+  border-top: 5px solid transparent;
+  border-bottom: 5px solid transparent;
+}
+
+.left .handle .triangle {
+  border-left: 8px solid var(--pg-line-color);
+}
+
+.right .handle .triangle {
+  border-right: 8px solid var(--pg-line-color);
+}
+
+.handle .label {
+  padding: 2px 4px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 0.9);
+  box-shadow: 0 0 0 1px var(--pg-line-color);
+}
+
+.handle .value {
+  margin-left: 4px;
+  opacity: 0.7;
+}
+
+.line.selected .label,
+.handle:hover .label {
+  background: var(--pg-line-color);
+  color: #fff;
+}
+
+.ruler {
+  position: absolute;
+  pointer-events: auto;
+  cursor: copy;
+  border-radius: 2px;
+  background: rgb(0 150 220 / 0.15);
+  touch-action: none;
+}
+
+.ruler:hover {
+  background: rgb(0 150 220 / 0.35);
+}
+
+.ruler.top {
+  left: 0;
+  right: 0;
+  top: -10px;
+  height: 6px;
+}
+
+.ruler.bottom {
+  left: 0;
+  right: 0;
+  bottom: -10px;
+  height: 6px;
+}
+
+.ruler.left {
+  top: 0;
+  bottom: 0;
+  left: -10px;
+  width: 6px;
+}
+
+.ruler.right {
+  top: 0;
+  bottom: 0;
+  right: -10px;
+  width: 6px;
 }
 
 @keyframes stroke {

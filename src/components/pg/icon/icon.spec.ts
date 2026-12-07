@@ -43,4 +43,18 @@ describe('pg-icon', () => {
     expect($path.getAttribute('d')).toEqual(ICON);
   });
 
+  it('should default the viewBox', async () => {
+    const component = selectComponent<PgIcon>(PG_ICON);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(component.$svg.getAttribute('viewBox')).toEqual('0 0 24 24');
+  });
+
+  it('should use --pg-icon-viewbox after the current task', async () => {
+    const component = selectComponent<PgIcon>(PG_ICON);
+    component.style.setProperty('--pg-icon-viewbox', '0 0 16 16');
+    component.path = ICON;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(component.$svg.getAttribute('viewBox')).toEqual('0 0 16 16');
+  });
+
 });

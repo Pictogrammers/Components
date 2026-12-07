@@ -23,8 +23,65 @@ import { getFloodFill } from './utils/getFloodFill';
 import { readMetadata, textEncode, writeMetadata } from './utils/pngMetadata';
 import { canvasToPngBuffer } from './utils/canvasToPngBuffer';
 import { blobToImage } from './utils/blobToImage';
-import { diffLeftMapPixels } from './utils/diffMap';
 import { maskToBitmap } from './utils/maskToBitmap';
+import {
+  RegionMap,
+  RegionPoint,
+  flipHorizontalMap,
+  flipVerticalMap,
+  getRegionBounds,
+  getSymmetryPoints,
+  rotateMap,
+  transformGrid,
+  translateMap,
+} from './utils/transformRegion';
+import {
+  GUIDE_EDGES,
+  Guide,
+  GuideEdge,
+  NamedLine,
+  getGuideMax,
+  getGuideOffset,
+  getGuidePosition,
+  gridLineToPixel,
+  isHorizontalEdge,
+  normalizeGuides,
+  normalizeNamedLines,
+  pixelToGridLine,
+} from './utils/gridGuides';
+
+export type { Guide, GuideEdge, NamedLine } from './utils/gridGuides';
+
+export type Symmetry = 'none' | 'horizontal' | 'vertical' | 'both';
+
+// Side of the canvas named line handles sit on. `auto` picks the side with
+// room for them.
+export type NamedLineSide = 'auto' | 'left' | 'right';
+
+type GridTarget = { type: 'guide', index: number } | { type: 'line', name: string };
+
+interface GridDrag {
+  target: GridTarget;
+  startX: number;
+  startY: number;
+  // Past the 3px click threshold.
+  moved: boolean;
+  // Pulled out of a ruler.
+  created: boolean;
+  // At or past an edge: removed on release.
+  removing: boolean;
+  // State before the drag, restored by Escape.
+  guides: Guide[];
+  lines: NamedLine[];
+}
+
+interface RegionSource {
+  // Whether `region` is the selection (which then moves with it).
+  selected: boolean;
+  region: RegionPoint[];
+  // Copy of each active layer's pixels when the region was captured.
+  layers: Map<number, number[][]>;
+}
 
 type Color = [number, number, number, number];
 
@@ -139,8 +196,24 @@ export default class PgInputPixelEditor extends HTMLElement {
   @Part() $selection: SVGSVGElement;
   @Part() $selectionPath: SVGPathElement;
   @Part() $selectionPathPreview: SVGPathElement;
+  @Part() $symmetryPath: SVGPathElement;
+  @Part() $grid: HTMLDivElement;
 
   // Internal State
+  #symmetry: Symmetry = 'none';
+  // Grid lines, see setGuides() / setNamedLines().
+  #guides: Guide[] = [];
+  #namedLines: NamedLine[] = [];
+  #gridVisible = true;
+  #gridEditing = false;
+  #gridSelected: GridTarget | null = null;
+  #gridDrag: GridDrag | null = null;
+  #namedLineSide: NamedLineSide = 'auto';
+  // Side picked by `auto`, kept while dragging.
+  #autoLineSide: 'left' | 'right' = 'left';
+  // Dragging the selected pixels: set on pointerdown inside the selection,
+  // `active` once the pointer reaches another cell.
+  #move: { startX: number, startY: number, source: RegionSource, active: boolean } | null = null;
   #inputStamp: number[][] = [];
   #inputMode: InputMode = InputMode.Pixel;
   #isPressed: boolean = false;
@@ -232,6 +305,10 @@ export default class PgInputPixelEditor extends HTMLElement {
       'keyup',
       this.handleKeyUp.bind(this)
     );
+    this.$grid.addEventListener(
+      'pointerdown',
+      this.#handleGridPointerDown.bind(this)
+    );
     this.$wrapper.addEventListener('paste', async (e: any) => {
       e.preventDefault();
       const clipboardContents = await navigator.clipboard.read();
@@ -249,6 +326,19 @@ export default class PgInputPixelEditor extends HTMLElement {
         }
       }
     });
+  }
+
+  disconnectedCallback() {
+    // Back on the page in grid editing: listen again.
+    if (this.#gridEditing) {
+      this.#cancelGridDrag();
+      document.removeEventListener('keydown', this.#handleGridEscape, true);
+      queueMicrotask(() => {
+        if (this.isConnected && this.#gridEditing) {
+          document.addEventListener('keydown', this.#handleGridEscape, true);
+        }
+      });
+    }
   }
 
   render(changes) {
@@ -283,6 +373,7 @@ export default class PgInputPixelEditor extends HTMLElement {
       this.#baseLayerContext.clearRect(0, 0, actualWidth, actualHeight);
     }
     this.$selection.setAttribute('viewBox', `0 0 ${this.width * this.size} ${this.height * this.size}`);
+    this.#updateSymmetryGuide();
     if (this.#reset) {
       // No default layer: callers (e.g. addLayer()) are expected to build
       // up #layers/#data explicitly. A seeded "Layer 1" here used to sit
@@ -303,6 +394,8 @@ export default class PgInputPixelEditor extends HTMLElement {
       this.#redraw();
     }
     this.#updateGrid();
+    // Guides follow the edges they are relative to.
+    this.#renderGrid();
   }
 
   /**
@@ -577,7 +670,10 @@ export default class PgInputPixelEditor extends HTMLElement {
     return changed;
   }
 
+  #previousShapePreview: { minX: number, minY: number, maxX: number, maxY: number } | null = null;
+
   #setPreview(pixels: Pixel[], previousX: number, previousY: number) {
+    pixels = this.#withSymmetry(pixels);
     const totalSize = this.size + this.gridSize;
     const actualWidth = this.width * totalSize - this.gridSize;
     const actualHeight = this.height * totalSize - this.gridSize;
@@ -589,10 +685,18 @@ export default class PgInputPixelEditor extends HTMLElement {
         maxY: Math.max(previous.maxY, current.y, previousY)
       };
     }, { minX: this.width, maxX: 0, minY: this.height, maxY: 0 });
-    const x = minX * totalSize;
-    const y = minY * totalSize;
-    const width = (maxX - minX + 1) * totalSize;
-    const height = (maxY - minY + 1) * totalSize;
+    // Repaint the previous preview's area too: mirrored previews can shrink
+    // away from the pointer, leaving stale dots outside the new bounds.
+    const previous = this.#previousShapePreview;
+    const left = Math.max(0, Math.min(minX, previous?.minX ?? minX));
+    const top = Math.max(0, Math.min(minY, previous?.minY ?? minY));
+    const right = Math.max(maxX, previous?.maxX ?? maxX);
+    const bottom = Math.max(maxY, previous?.maxY ?? maxY);
+    this.#previousShapePreview = { minX, minY, maxX, maxY };
+    const x = left * totalSize;
+    const y = top * totalSize;
+    const width = (right - left + 1) * totalSize;
+    const height = (bottom - top + 1) * totalSize;
     this.#context.clearRect(x, y, width, height);
     // base layer to main canvas
     this.#context.drawImage(
@@ -765,6 +869,7 @@ export default class PgInputPixelEditor extends HTMLElement {
   }
 
   async handleKeyDown(event: KeyboardEvent) {
+    if (this.#handleGridKey(event)) { return; }
     this.#isShift = true;
     switch (event.key) {
       case ' ':
@@ -772,7 +877,8 @@ export default class PgInputPixelEditor extends HTMLElement {
         event.preventDefault();
         break;
       case 'Escape':
-        if (this.hasSelection()) {
+        // Not when it just ended grid editing.
+        if (!event.defaultPrevented && this.hasSelection()) {
           this.clearSelection();
         }
         break;
@@ -851,6 +957,14 @@ export default class PgInputPixelEditor extends HTMLElement {
   #handlePointerUpCache;
 
   handlePointerDown(event: MouseEvent) {
+    // Grid editing never draws; clicking the canvas deselects a line.
+    if (this.#gridEditing) {
+      if (this.#gridSelected) {
+        this.#gridSelected = null;
+        this.#renderGrid();
+      }
+      return;
+    }
     if (event.buttons !== 1 && event.buttons !== 32) {
       event.preventDefault();
       event.stopPropagation();
@@ -863,6 +977,13 @@ export default class PgInputPixelEditor extends HTMLElement {
       || this.#inputMode === InputMode.SelectEllipse
       || this.#inputMode === InputMode.SelectLasso
       || this.#inputMode === InputMode.SelectMagicWand;
+    // Eyedropper, or Alt+click with a drawing tool.
+    if (this.#inputMode === InputMode.Eyedropper || (event.altKey && !isSelectMode)) {
+      const [pickX, pickY] = this.#getCell(event);
+      this.#pickColor(pickX, pickY);
+      event.preventDefault();
+      return;
+    }
     if (!isSelectMode && !this.#canEditActiveLayers()) {
       return;
     }
@@ -886,6 +1007,23 @@ export default class PgInputPixelEditor extends HTMLElement {
     this.#startClientY = event.clientY;
     this.#x = newX;
     this.#y = newY;
+    this.#previousShapePreview = null;
+    // Dragging from inside the selection moves its pixels; a click without
+    // dragging still acts like the select tool.
+    this.#move = null;
+    if (isSelectMode
+      && this.#inputMode !== InputMode.Cursor
+      && !event.shiftKey
+      && newX >= 0 && newY >= 0
+      && this.#selection[newY]?.[newX] === 1
+      && this.#canEditActiveLayers()) {
+      this.#move = {
+        startX: newX,
+        startY: newY,
+        source: this.#captureRegion(true),
+        active: false,
+      };
+    }
     // Is Eraser (either the dedicated Erase tool, or a stylus's physical eraser tip)
     const color = this.#inputMode === InputMode.Erase || event.buttons === 32 ? 0 : this.#color;
     switch (this.#inputMode) {
@@ -906,15 +1044,18 @@ export default class PgInputPixelEditor extends HTMLElement {
         break;
       case InputMode.Pixel:
       case InputMode.Erase:
-        this.#setPixel(newX, newY, color);
+        this.#paint(newX, newY, color);
         break;
       case InputMode.Stamp:
         this.#inputStamp.forEach((point) => {
-          this.#setPixel(newX + point[0], newY + point[1], color);
+          this.#paint(newX + point[0], newY + point[1], color);
         });
         break;
       case InputMode.Fill:
-        this.fill(newX, newY, color);
+        // Mirrored points are filled too; one already filled is a no-op.
+        getSymmetryPoints(newX, newY, this.width, this.height, this.#symmetry).forEach(([fillX, fillY]) => {
+          this.fill(fillX, fillY, color);
+        });
         break;
     }
     // track movement
@@ -944,6 +1085,18 @@ export default class PgInputPixelEditor extends HTMLElement {
     //if (this.#startX === -1 && this.#startY === -1) {
     //  return;
     //}
+    // Selected pixels were dragged. Uses the unclamped cell, like pointer
+    // moves, so releasing past the edge drops what left the canvas.
+    const move = this.#move;
+    this.#move = null;
+    if (move) {
+      const [rawX, rawY] = this.#getCell(event, false);
+      if (move.active || rawX !== move.startX || rawY !== move.startY) {
+        this.#applyRegion(move.source, translateMap(rawX - move.startX, rawY - move.startY));
+        this.#endPointer();
+        return;
+      }
+    }
     const isDragSelect = this.#inputMode === InputMode.SelectRectangle
       || this.#inputMode === InputMode.SelectEllipse
       || this.#inputMode === InputMode.SelectLasso;
@@ -976,14 +1129,14 @@ export default class PgInputPixelEditor extends HTMLElement {
         case InputMode.Pixel:
           // Same as current color
           if (this.#startColor === this.#color) {
-            this.#setPixel(newX, newY, 0);
+            this.#paint(newX, newY, 0);
           }
           break;
         case InputMode.Stamp:
           // Same as current color
           if (this.#startColor === this.#color) {
             this.#inputStamp.forEach((point) => {
-              this.#setPixel(newX + point[0], newY + point[1], 0);
+              this.#paint(newX + point[0], newY + point[1], 0);
             });
           }
           break;
@@ -1028,31 +1181,35 @@ export default class PgInputPixelEditor extends HTMLElement {
           break;
         case InputMode.Line:
           getLinePixels(this.#startX, this.#startY, newX, newY).forEach(({ x, y }) => {
-            this.#setPixel(x, y, activeColor);
+            this.#paint(x, y, activeColor);
           });
           break;
         case InputMode.Rectangle:
           getRectanglePixels(this.#startX, this.#startY, newX, newY).forEach(({ x, y }) => {
-            this.#setPixel(x, y, activeColor);
+            this.#paint(x, y, activeColor);
           });
           break;
         case InputMode.RectangleOutline:
           getRectangleOutlinePixels(this.#startX, this.#startY, newX, newY).forEach(({ x, y }) => {
-            this.#setPixel(x, y, activeColor);
+            this.#paint(x, y, activeColor);
           });
           break;
         case InputMode.Ellipse:
           getEllipsePixels(this.#startX, this.#startY, newX, newY).forEach(({ x, y }) => {
-            this.#setPixel(x, y, activeColor);
+            this.#paint(x, y, activeColor);
           });
           break;
         case InputMode.EllipseOutline:
           getEllipseOutlinePixels(this.#startX, this.#startY, newX, newY).forEach(({ x, y }) => {
-            this.#setPixel(x, y, activeColor);
+            this.#paint(x, y, activeColor);
           });
           break;
       }
     }
+    this.#endPointer();
+  }
+
+  #endPointer() {
     this.#x = -1;
     this.#y = -1;
     this.#isPressed = false;
@@ -1083,7 +1240,9 @@ export default class PgInputPixelEditor extends HTMLElement {
       // If supported get all the inbetween points
       // really noticable for pen support + pencil tool
       if (typeof event.getCoalescedEvents === 'function') {
-        const events = event.getCoalescedEvents();
+        // Can be empty (ex: synthetic events); then use the event itself.
+        const coalesced = event.getCoalescedEvents();
+        const events = coalesced.length ? coalesced : [event];
         for (const evt of events) {
           let tX = Math.floor((evt.clientX - rect.left) / totalSize);
           let tY = Math.floor((evt.clientY - rect.top) / totalSize);
@@ -1108,6 +1267,17 @@ export default class PgInputPixelEditor extends HTMLElement {
       // point from startX/startY.
       this.#x = lastX;
       this.#y = lastY;
+      const move = this.#move;
+      if (move) {
+        if (lastX !== move.startX || lastY !== move.startY) {
+          move.active = true;
+        }
+        if (move.active) {
+          this.#clearSelectionPreview();
+          this.#applyRegion(move.source, translateMap(lastX - move.startX, lastY - move.startY));
+        }
+        return;
+      }
       switch (this.#inputMode) {
         case InputMode.SelectRectangle:
           this.#setSelectionPreview(getRectanglePixels(startX, startY, lastX, lastY));
@@ -1137,13 +1307,13 @@ export default class PgInputPixelEditor extends HTMLElement {
         case InputMode.Pixel:
         case InputMode.Erase:
           for (var point of points) {
-            this.#setPixel(point[0], point[1], color);
+            this.#paint(point[0], point[1], color);
           }
           break;
         case InputMode.Stamp:
           for (var point of points) {
             this.#inputStamp.forEach((arr) => {
-              this.#setPixel(point[0] + arr[0], point[1] + arr[1], color);
+              this.#paint(point[0] + arr[0], point[1] + arr[1], color);
             });
           }
           break;
@@ -1269,39 +1439,100 @@ export default class PgInputPixelEditor extends HTMLElement {
     this.#setPixelAll();
   }
 
-  flipHorizontal() {
-    const cloned = cloneGrid(this.#data[this.#layer[0]]);
-    const w = cloned[0].length - 1;
-    iterateGrid(this.#data[this.#layer[0]], (x, y) => {
-      cloned[y][x] = this.#data[this.#layer[0]][y][w - x];
-    });
-    this.#data[this.#layer[0]] = cloned;
-  }
-
-  flipVertical() {
-    const cloned = cloneGrid(this.#data[this.#layer[0]]);
-    const h = cloned.length - 1;
-    iterateGrid(this.#data[this.#layer[0]], (x, y) => {
-      cloned[y][x] = this.#data[this.#layer[0]][h - y][x];
-    });
-    this.#data[this.#layer[0]] = cloned;
-  }
-
-  move(translateX: number, translateY: number) {
-    const cloned = fillGrid(this.width, this.height);
-    for (let iy = 0; iy < this.height; iy++) {
-      cloned[iy].fill(0);
-    }
-    iterateGrid(this.#data[this.#layer[0]], (x, y) => {
-      if (y - translateY < 0
-        || x - translateX < 0
-        || y - translateY >= this.height
-        || x - translateX >= this.width) {
-        return;
+  /**
+   * Pixels to transform (the selection, otherwise every pixel) and a copy
+   * of each active layer to transform from.
+   * @param useSelection Use the selection when there is one
+   */
+  #captureRegion(useSelection = true): RegionSource {
+    const selected = useSelection && this.hasSelection();
+    const region: RegionPoint[] = [];
+    if (selected) {
+      this.#selectionPixels.forEach(([x, y]) => region.push([x, y]));
+    } else {
+      for (let y = 0; y < this.height; y++) {
+        for (let x = 0; x < this.width; x++) {
+          region.push([x, y]);
+        }
       }
-      cloned[y][x] = this.#data[this.#layer[0]][y - translateY][x - translateX];
+    }
+    const layers = new Map<number, number[][]>();
+    this.#layer.forEach((index) => {
+      if (this.#data[index]) {
+        layers.set(index, cloneGrid(this.#data[index]));
+      }
     });
-    this.#data[this.#layer[0]] = cloned;
+    return { selected, region, layers };
+  }
+
+  /**
+   * Move a captured region's pixels on its layers, repainting only cells
+   * that change. A captured selection moves with its pixels.
+   */
+  #applyRegion(source: RegionSource, map: RegionMap) {
+    source.layers.forEach((original, layerIndex) => {
+      const next = transformGrid(original, source.region, map);
+      const current = this.#data[layerIndex];
+      if (!current) { return; }
+      for (let y = 0; y < this.height; y++) {
+        for (let x = 0; x < this.width; x++) {
+          if (current[y][x] !== next[y][x]) {
+            this.#setPixel(x, y, next[y][x], [layerIndex]);
+          }
+        }
+      }
+    });
+    if (source.selected) {
+      this.clearSelection();
+      source.region.forEach(([x, y]) => {
+        const [newX, newY] = map(x, y);
+        this.#setSelectionPixel(newX, newY);
+      });
+      this.#renderSelection();
+    }
+  }
+
+  /**
+   * Transform the selection, or the whole active layer without one.
+   * @returns false when the active layer is locked or hidden
+   */
+  #transform(getMap: (bounds: ReturnType<typeof getRegionBounds>) => RegionMap, useSelection = true) {
+    if (!this.#canEditActiveLayers()) { return false; }
+    const source = this.#captureRegion(useSelection);
+    if (!source.region.length) { return false; }
+    this.#applyRegion(source, getMap(getRegionBounds(source.region)));
+    return true;
+  }
+
+  #renderSelection() {
+    const empty = this.#selectionPixels.size === 0;
+    this.$selectionPath.classList.toggle('hide', empty);
+    if (!empty) {
+      this.$selectionPath.setAttribute('d', bitmaskToPath(this.#selection, { scale: this.size })[0]);
+    }
+  }
+
+  /**
+   * Flip the selection (or active layer) left to right.
+   * @returns false when the active layer can't be edited
+   */
+  flipHorizontal() {
+    return this.#transform(flipHorizontalMap);
+  }
+
+  /**
+   * Flip the selection (or active layer) top to bottom.
+   * @returns false when the active layer can't be edited
+   */
+  flipVertical() {
+    return this.#transform(flipVerticalMap);
+  }
+
+  /**
+   * Translate the whole active layer. Pixels moved off the canvas are lost.
+   */
+  move(translateX: number, translateY: number) {
+    return this.#transform(() => translateMap(translateX, translateY), false);
   }
 
   invert() {
@@ -1354,32 +1585,610 @@ export default class PgInputPixelEditor extends HTMLElement {
     });*/
   }
 
+  /**
+   * Rotate the selection (or active layer) 90° clockwise around its
+   * center. On a non-square canvas, pixels turned past the edge are lost.
+   * @returns false when the active layer can't be edited
+   */
   rotateClockwise() {
-    this.#rotate(false);
+    return this.#transform((bounds) => rotateMap(bounds, false));
   }
 
+  /**
+   * Rotate the selection (or active layer) 90° counter-clockwise.
+   * @returns false when the active layer can't be edited
+   */
   rotateCounterclockwise() {
-    this.#rotate(true);
+    return this.#transform((bounds) => rotateMap(bounds, true));
   }
 
-  #rotate(counterClockwise: boolean = false) {
-    const cloned = cloneGrid(this.#data[this.#layer[0]]);
-    if (counterClockwise) {
-      const newData = this.#data[0].map((val, index) => this.#data.map(row => row[row.length - 1 - index]));
-      for (let iy = 0; iy < this.height; iy++) {
-        for (let ix = 0; ix < this.width; ix++) {
-          cloned[iy][ix] = newData[this.#layer[0]][iy][ix];
-        }
-      }
-    } else {
-      const newData = this.#data[0].map((val, index) => this.#data.map(row => row[index]).reverse());
-      for (let iy = 0; iy < this.height; iy++) {
-        for (let ix = 0; ix < this.width; ix++) {
-          cloned[iy][ix] = newData[this.#layer[0]][iy][ix];
-        }
+  /**
+   * Mirror drawing across the canvas center while painting.
+   * @param mode `none`, `horizontal` (left/right), `vertical` (top/bottom)
+   * or `both`
+   */
+  setSymmetry(mode: Symmetry) {
+    this.#symmetry = mode;
+    this.#updateSymmetryGuide();
+  }
+
+  getSymmetry() {
+    return this.#symmetry;
+  }
+
+  #updateSymmetryGuide() {
+    const width = this.width * this.size;
+    const height = this.height * this.size;
+    const parts: string[] = [];
+    if (this.#symmetry === 'horizontal' || this.#symmetry === 'both') {
+      parts.push(`M${width / 2},0V${height}`);
+    }
+    if (this.#symmetry === 'vertical' || this.#symmetry === 'both') {
+      parts.push(`M0,${height / 2}H${width}`);
+    }
+    this.$symmetryPath.setAttribute('d', parts.join(''));
+    this.$symmetryPath.classList.toggle('hide', parts.length === 0);
+  }
+
+  /**
+   * Draw a pixel and its mirrored copies.
+   */
+  #paint(x: number, y: number, color: number) {
+    getSymmetryPoints(x, y, this.width, this.height, this.#symmetry).forEach(([px, py]) => {
+      this.#setPixel(px, py, color);
+    });
+  }
+
+  #withSymmetry(pixels: Pixel[]): Pixel[] {
+    if (this.#symmetry === 'none') { return pixels; }
+    return pixels.flatMap(({ x, y }) => getSymmetryPoints(x, y, this.width, this.height, this.#symmetry)
+      .map(([px, py]) => ({ x: px, y: py })));
+  }
+
+  // Grid lines
+
+  /**
+   * Replace the guides: lines kept a fixed distance from an edge, ex:
+   * `{ edge: 'bottom', offset: 2 }`. Guides pushed past the canvas by a
+   * resize are kept but not shown. Doesn't dispatch `guideschange`.
+   */
+  setGuides(guides: Guide[]) {
+    this.#guides = normalizeGuides(guides);
+    const selected = this.#gridSelected;
+    if (selected?.type === 'guide' && selected.index >= this.#guides.length) {
+      this.#gridSelected = null;
+    }
+    this.#renderGrid();
+  }
+
+  getGuides(): Guide[] {
+    return this.#guides.map((guide) => ({ ...guide }));
+  }
+
+  /**
+   * Add a guide. Doesn't dispatch `guideschange`.
+   * @returns Its index, or -1 when invalid
+   */
+  addGuide(edge: GuideEdge, offset: number) {
+    const [guide] = normalizeGuides([{ edge, offset }]);
+    if (!guide) { return -1; }
+    this.#guides.push(guide);
+    this.#renderGrid();
+    return this.#guides.length - 1;
+  }
+
+  /**
+   * Remove a guide. Doesn't dispatch `guideschange`.
+   */
+  removeGuide(index: number) {
+    if (index < 0 || index >= this.#guides.length) { return false; }
+    this.#guides.splice(index, 1);
+    const selected = this.#gridSelected;
+    if (selected?.type === 'guide') {
+      if (selected.index === index) {
+        this.#gridSelected = null;
+      } else if (selected.index > index) {
+        selected.index -= 1;
       }
     }
-    this.#data[this.#layer[0]] = cloned;
+    this.#renderGrid();
+    return true;
+  }
+
+  /**
+   * Replace the named lines: labeled horizontal lines `value` grid lines
+   * from the top, ex: `{ name: 'baseline', label: 'Baseline', value: 10 }`.
+   * Doesn't dispatch `namedlinechange`.
+   */
+  setNamedLines(lines: NamedLine[]) {
+    this.#namedLines = normalizeNamedLines(lines);
+    const selected = this.#gridSelected;
+    if (selected?.type === 'line' && !this.#namedLines.some((line) => line.name === selected.name)) {
+      this.#gridSelected = null;
+    }
+    this.#renderGrid();
+  }
+
+  getNamedLines(): NamedLine[] {
+    return this.#namedLines.map((line) => ({ ...line }));
+  }
+
+  /**
+   * Show guides and named lines. Grid editing always shows them.
+   */
+  setGridVisible(visible: boolean) {
+    this.#gridVisible = visible;
+    this.#renderGrid();
+  }
+
+  getGridVisible() {
+    return this.#gridVisible;
+  }
+
+  /**
+   * Grid editing: drag guides out of the rulers along each edge, drag
+   * guides and named line handles to move them, or select one and use the
+   * arrow keys (Shift for 10). Dragging a guide to an edge or pressing
+   * Delete removes it. Drawing is off while editing.
+   */
+  setGridEditing(editing: boolean) {
+    if (editing === this.#gridEditing) { return; }
+    this.#cancelGridDrag();
+    this.#gridEditing = editing;
+    this.#gridSelected = null;
+    this.$wrapper.classList.toggle('grid-editing', editing);
+    if (editing) {
+      document.addEventListener('keydown', this.#handleGridEscape, true);
+    } else {
+      document.removeEventListener('keydown', this.#handleGridEscape, true);
+    }
+    this.#renderGrid();
+  }
+
+  /**
+   * Escape cancels a grid drag, otherwise ends grid editing (dispatching
+   * `grideditingchange`). Keys meant for a text field, an open popover
+   * (ex: a menu) or a modal are left alone. Listens on the document in the
+   * capture phase, so it works without focus and before page shortcuts.
+   */
+  #handleGridEscape = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || !this.#gridEditing) { return; }
+    if (this.#gridDrag) {
+      event.preventDefault();
+      // Other editors in grid editing keep it.
+      event.stopImmediatePropagation();
+      this.#cancelGridDrag();
+      return;
+    }
+    const path = event.composedPath();
+    const target = path[0] as HTMLElement | undefined;
+    if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) {
+      return;
+    }
+    const inOverlay = path.some((node) => node instanceof Element
+      && (node.matches(':popover-open') || node.matches('dialog[open], [aria-modal="true"]')));
+    if (inOverlay) { return; }
+    // Marks it handled, ex: so a selected frame isn't also deselected.
+    event.preventDefault();
+    this.setGridEditing(false);
+    this.dispatchEvent(new CustomEvent('grideditingchange', {
+      detail: { editing: false }
+    }));
+  }
+
+  getGridEditing() {
+    return this.#gridEditing;
+  }
+
+  /**
+   * Side of the canvas named line handles sit on. `auto` (default) uses
+   * the left unless the handles would be cut off there.
+   */
+  setNamedLineSide(side: NamedLineSide) {
+    this.#namedLineSide = side;
+    this.#renderGrid();
+  }
+
+  #isGridSelected(target: GridTarget) {
+    const selected = this.#gridSelected;
+    if (!selected || selected.type !== target.type) { return false; }
+    return selected.type === 'guide'
+      ? selected.index === (target as { index: number }).index
+      : selected.name === (target as { name: string }).name;
+  }
+
+  #renderGrid() {
+    const $grid = this.$grid;
+    if (!$grid) { return; }
+    const editing = this.#gridEditing;
+    const show = editing
+      || (this.#gridVisible && (this.#guides.length > 0 || this.#namedLines.length > 0));
+    $grid.classList.toggle('hide', !show);
+    $grid.classList.toggle('editing', editing);
+    if (!show) {
+      $grid.replaceChildren();
+      return;
+    }
+    const drag = this.#gridDrag;
+    const children: HTMLElement[] = [];
+    if (editing) {
+      GUIDE_EDGES.forEach((edge) => {
+        const ruler = document.createElement('div');
+        ruler.className = `ruler ${edge}`;
+        ruler.dataset.edge = edge;
+        ruler.title = `Drag to add a guide from the ${edge} edge`;
+        children.push(ruler);
+      });
+    }
+    this.#guides.forEach((guide, index) => {
+      const horizontal = isHorizontalEdge(guide.edge);
+      const max = getGuideMax(guide, this.width, this.height);
+      const position = getGuidePosition(guide, this.width, this.height);
+      const dragging = drag?.target.type === 'guide' && drag.target.index === index;
+      // Pushed past an edge by a resize: kept, but not shown.
+      if (!dragging && (position <= 0 || position >= max)) { return; }
+      const element = document.createElement('div');
+      element.className = `guide ${horizontal ? 'horizontal' : 'vertical'}`;
+      element.classList.toggle('selected', this.#isGridSelected({ type: 'guide', index }));
+      element.classList.toggle('removing', dragging && drag.removing);
+      element.dataset.index = `${index}`;
+      const pixel = gridLineToPixel(Math.max(0, Math.min(max, position)), this.size, this.gridSize);
+      element.style[horizontal ? 'top' : 'left'] = `${pixel}px`;
+      children.push(element);
+    });
+    const side = this.#namedLineSide === 'auto' ? this.#autoLineSide : this.#namedLineSide;
+    this.#namedLines.forEach((line) => {
+      if (line.value < 0 || line.value > this.height) { return; }
+      const element = document.createElement('div');
+      element.className = `line ${side}`;
+      element.classList.toggle('selected', this.#isGridSelected({ type: 'line', name: line.name }));
+      element.dataset.name = line.name;
+      element.style.top = `${gridLineToPixel(line.value, this.size, this.gridSize)}px`;
+      if (line.color) {
+        element.style.setProperty('--pg-line-color', line.color);
+      }
+      if (editing) {
+        const handle = document.createElement('div');
+        handle.className = 'handle';
+        handle.title = `${line.label}: ${line.value}. Drag, or select and use the arrow keys.`;
+        const triangle = document.createElement('span');
+        triangle.className = 'triangle';
+        const label = document.createElement('span');
+        label.className = 'label';
+        label.textContent = line.label ?? line.name;
+        const value = document.createElement('span');
+        value.className = 'value';
+        value.textContent = `${line.value}`;
+        label.append(value);
+        handle.append(triangle, label);
+        element.append(handle);
+      }
+      children.push(element);
+    });
+    $grid.replaceChildren(...children);
+    if (editing) {
+      // The side is picked once per render, not while a handle is dragged.
+      this.#layoutNamedLineHandles(!drag && this.#namedLineSide === 'auto');
+    }
+  }
+
+  /**
+   * Handles of lines too close together to fit one above the other sit
+   * side by side instead, each further out from the canvas than the last.
+   * @param fitSide Also pick the side with room for them (auto)
+   */
+  #layoutNamedLineHandles(fitSide: boolean) {
+    const gap = 2;
+    const items = (Array.from(this.$grid.querySelectorAll('.line')) as HTMLElement[])
+      .map((line) => {
+        const handle = line.querySelector('.handle');
+        if (!handle) { return null; }
+        const { top, bottom, width } = handle.getBoundingClientRect();
+        return { line, top, bottom, width };
+      })
+      .filter((item): item is { line: HTMLElement, top: number, bottom: number, width: number } => item !== null)
+      .sort((a, b) => (a.top + a.bottom) - (b.top + b.bottom));
+    if (!items.length) { return; }
+    // Columns out from the canvas: each takes the first one it clears.
+    const columns: { bottom: number, width: number }[] = [];
+    const placed = items.map((item) => {
+      let index = columns.findIndex((column) => column.bottom + gap <= item.top);
+      if (index === -1) {
+        columns.push({ bottom: -Infinity, width: 0 });
+        index = columns.length - 1;
+      }
+      columns[index].bottom = item.bottom;
+      columns[index].width = Math.max(columns[index].width, item.width);
+      return index;
+    });
+    const offsets: number[] = [];
+    let total = 0;
+    columns.forEach((column) => {
+      offsets.push(total);
+      total += column.width + gap;
+    });
+    items.forEach((item, i) => {
+      item.line.style.setProperty('--pg-handle-offset', `${offsets[placed[i]]}px`);
+    });
+    if (fitSide) {
+      this.#fitNamedLineSide(total);
+    }
+  }
+
+  /**
+   * Put named line handles on the left, unless the scroll area (or page)
+   * would cut them off there and the right has more room.
+   * @param width Width of the handles, side by side
+   */
+  #fitNamedLineSide(width: number) {
+    // Lines reach 12px past the canvas before the handles start.
+    const needed = width + 12;
+    const canvasRect = this.$canvas.getBoundingClientRect();
+    const [clipLeft, clipRight] = this.#getClipBounds();
+    const leftSpace = canvasRect.left - clipLeft;
+    const rightSpace = clipRight - canvasRect.right;
+    const side = leftSpace >= needed || leftSpace >= rightSpace ? 'left' : 'right';
+    if (side === this.#autoLineSide) { return; }
+    this.#autoLineSide = side;
+    this.$grid.querySelectorAll('.line').forEach((line) => {
+      line.classList.toggle('left', side === 'left');
+      line.classList.toggle('right', side === 'right');
+    });
+  }
+
+  /**
+   * Left and right edges (viewport x) of the scrollable content of the
+   * nearest clipping ancestor, crossing shadow roots, or of the page.
+   */
+  #getClipBounds(): [number, number] {
+    let node: Node | null = this;
+    while (node) {
+      const parent: Node | null = node.parentNode;
+      node = parent instanceof ShadowRoot ? parent.host : parent;
+      if (node instanceof Element && getComputedStyle(node).overflowX !== 'visible') {
+        const rect = node.getBoundingClientRect();
+        const left = rect.left + node.clientLeft - node.scrollLeft;
+        return [left, left + node.scrollWidth];
+      }
+    }
+    return [-window.scrollX, document.documentElement.scrollWidth - window.scrollX];
+  }
+
+  #handleGridPointerDown(event: PointerEvent) {
+    if (!this.#gridEditing || event.button !== 0 || this.#gridDrag) { return; }
+    const element = (event.target as HTMLElement)
+      .closest('[data-edge], [data-index], [data-name]') as HTMLElement | null;
+    if (!element) { return; }
+    event.preventDefault();
+    event.stopPropagation();
+    // Arrow keys and Delete go to the selected line.
+    this.$wrapper.focus({ preventScroll: true });
+    const guides = this.getGuides();
+    const lines = this.getNamedLines();
+    let target: GridTarget;
+    let created = false;
+    if (element.dataset.edge) {
+      // Starts on the edge (removing) until dragged in.
+      this.#guides.push({ edge: element.dataset.edge as GuideEdge, offset: 0 });
+      target = { type: 'guide', index: this.#guides.length - 1 };
+      created = true;
+    } else if (element.dataset.index) {
+      target = { type: 'guide', index: Number(element.dataset.index) };
+    } else {
+      target = { type: 'line', name: element.dataset.name as string };
+    }
+    this.#gridSelected = target;
+    this.#gridDrag = {
+      target,
+      startX: event.clientX,
+      startY: event.clientY,
+      moved: false,
+      created,
+      removing: created,
+      guides,
+      lines,
+    };
+    this.#renderGrid();
+    document.addEventListener('pointermove', this.#handleGridPointerMove);
+    document.addEventListener('pointerup', this.#handleGridPointerUp);
+    document.addEventListener('pointercancel', this.#cancelGridDrag);
+  }
+
+  #handleGridPointerMove = (event: PointerEvent) => {
+    const drag = this.#gridDrag;
+    if (!drag) { return; }
+    if (!drag.moved
+      && Math.abs(event.clientX - drag.startX) < 3
+      && Math.abs(event.clientY - drag.startY) < 3) {
+      return;
+    }
+    drag.moved = true;
+    const rect = this.$canvas.getBoundingClientRect();
+    const { target } = drag;
+    if (target.type === 'guide') {
+      const guide = this.#guides[target.index];
+      if (!guide) { return; }
+      const horizontal = isHorizontalEdge(guide.edge);
+      const max = getGuideMax(guide, this.width, this.height);
+      const position = pixelToGridLine(
+        horizontal ? event.clientY - rect.top : event.clientX - rect.left,
+        this.size,
+        this.gridSize
+      );
+      drag.removing = position <= 0 || position >= max;
+      guide.offset = getGuideOffset(guide.edge, Math.max(0, Math.min(max, position)), this.width, this.height);
+    } else {
+      const line = this.#namedLines.find((item) => item.name === target.name);
+      if (!line) { return; }
+      const position = pixelToGridLine(event.clientY - rect.top, this.size, this.gridSize);
+      line.value = Math.max(0, Math.min(this.height, position));
+    }
+    this.#renderGrid();
+  }
+
+  #handleGridPointerUp = () => {
+    const drag = this.#gridDrag;
+    if (!drag) { return; }
+    this.#endGridDrag();
+    const { target } = drag;
+    if (target.type === 'line') {
+      this.#renderGrid();
+      const line = this.#namedLines.find((item) => item.name === target.name);
+      const before = drag.lines.find((item) => item.name === target.name);
+      if (line && before && line.value !== before.value) {
+        this.#dispatchNamedLineChange(line);
+      }
+      return;
+    }
+    const guide = this.#guides[target.index];
+    if (guide && drag.created && !drag.moved) {
+      // Clicking a ruler adds a guide one line in from that edge.
+      if (getGuideMax(guide, this.width, this.height) >= 2) {
+        guide.offset = 1;
+        drag.removing = false;
+      }
+    }
+    if (drag.removing) {
+      this.#guides.splice(target.index, 1);
+      this.#gridSelected = null;
+    }
+    this.#renderGrid();
+    if (JSON.stringify(this.#guides) !== JSON.stringify(drag.guides)) {
+      this.#dispatchGuidesChange();
+    }
+  }
+
+  /**
+   * Stop a grid drag, putting lines back where they were.
+   */
+  #cancelGridDrag = () => {
+    const drag = this.#gridDrag;
+    if (!drag) { return; }
+    this.#endGridDrag();
+    this.#guides = drag.guides;
+    this.#namedLines = drag.lines;
+    if (drag.created) {
+      this.#gridSelected = null;
+    }
+    this.#renderGrid();
+  }
+
+  #endGridDrag() {
+    this.#gridDrag = null;
+    document.removeEventListener('pointermove', this.#handleGridPointerMove);
+    document.removeEventListener('pointerup', this.#handleGridPointerUp);
+    document.removeEventListener('pointercancel', this.#cancelGridDrag);
+  }
+
+  /**
+   * Arrow keys move the selected guide or named line, Delete removes a
+   * guide, Escape deselects.
+   * @returns true when the key was used
+   */
+  #handleGridKey(event: KeyboardEvent) {
+    const selected = this.#gridSelected;
+    if (!this.#gridEditing || !selected || this.#gridDrag) { return false; }
+    if (event.ctrlKey || event.metaKey || event.altKey) { return false; }
+    const step = event.shiftKey ? 10 : 1;
+    switch (event.key) {
+      case 'ArrowUp':
+        this.#nudgeGrid(selected, 0, -step);
+        break;
+      case 'ArrowDown':
+        this.#nudgeGrid(selected, 0, step);
+        break;
+      case 'ArrowLeft':
+        this.#nudgeGrid(selected, -step, 0);
+        break;
+      case 'ArrowRight':
+        this.#nudgeGrid(selected, step, 0);
+        break;
+      case 'Delete':
+      case 'Backspace':
+        // Named lines are shared and can't be removed here.
+        if (selected.type === 'guide' && this.removeGuide(selected.index)) {
+          this.#dispatchGuidesChange();
+        }
+        break;
+      default:
+        // Escape ends grid editing, see #handleGridEscape.
+        return false;
+    }
+    // Keep the keys from the page, ex: moving or deleting a frame.
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+  }
+
+  #nudgeGrid(target: GridTarget, deltaX: number, deltaY: number) {
+    if (target.type === 'line') {
+      const line = this.#namedLines.find((item) => item.name === target.name);
+      if (!line || deltaY === 0) { return; }
+      const value = Math.max(0, Math.min(this.height, line.value + deltaY));
+      if (value === line.value) { return; }
+      line.value = value;
+      this.#renderGrid();
+      this.#dispatchNamedLineChange(line);
+      return;
+    }
+    const guide = this.#guides[target.index];
+    if (!guide) { return; }
+    const horizontal = isHorizontalEdge(guide.edge);
+    const delta = horizontal ? deltaY : deltaX;
+    const max = getGuideMax(guide, this.width, this.height);
+    if (delta === 0 || max < 2) { return; }
+    // Keys never push a guide onto an edge; dragging there removes it.
+    const position = Math.max(1, Math.min(max - 1, getGuidePosition(guide, this.width, this.height) + delta));
+    const offset = getGuideOffset(guide.edge, position, this.width, this.height);
+    if (offset === guide.offset) { return; }
+    guide.offset = offset;
+    this.#renderGrid();
+    this.#dispatchGuidesChange();
+  }
+
+  #dispatchGuidesChange() {
+    this.dispatchEvent(new CustomEvent('guideschange', {
+      detail: { guides: this.getGuides() }
+    }));
+  }
+
+  #dispatchNamedLineChange(line: NamedLine) {
+    this.dispatchEvent(new CustomEvent('namedlinechange', {
+      detail: {
+        name: line.name,
+        value: line.value,
+        lines: this.getNamedLines(),
+      }
+    }));
+  }
+
+  /**
+   * Cell under the pointer.
+   * @param clamp Limit to the canvas
+   */
+  #getCell(event: MouseEvent, clamp = true): [number, number] {
+    const rect = this.$canvas.getBoundingClientRect();
+    const totalSize = this.size + this.gridSize;
+    const x = Math.floor((event.clientX - rect.left) / totalSize);
+    const y = Math.floor((event.clientY - rect.top) / totalSize);
+    if (!clamp) { return [x, y]; }
+    return [
+      Math.max(0, Math.min(this.width - 1, x)),
+      Math.max(0, Math.min(this.height - 1, y)),
+    ];
+  }
+
+  /**
+   * Use the color shown at x, y (topmost visible layer) as the draw color
+   * and dispatch `pickcolor`. Empty pixels are ignored.
+   */
+  #pickColor(x: number, y: number) {
+    const color = this.#getDisplayColor(x, y);
+    if (color === 0) { return; }
+    this.#color = color;
+    this.dispatchEvent(new CustomEvent('pickcolor', {
+      detail: { color }
+    }));
   }
 
   hasUndo() {
@@ -1452,6 +2261,10 @@ export default class PgInputPixelEditor extends HTMLElement {
 
   inputModeFill() {
     this.#inputMode = InputMode.Fill;
+  }
+
+  inputModeEyedropper() {
+    this.#inputMode = InputMode.Eyedropper;
   }
 
   /**
@@ -2066,50 +2879,8 @@ export default class PgInputPixelEditor extends HTMLElement {
    * @param y Y
    */
   moveSelection(x: number, y: number) {
-    const changes = new Map<string, number[]>();
-    const newSelection = new Map<string, number[]>();
-    this.#selectionPixels.forEach(([currentX, currentY]) => {
-      const newX = currentX + x;
-      const newY = currentY + y;
-      if (newX < 0 || newX >= this.width || newY < 0 || newY >= this.height) { return; }
-      this.#layer.forEach((layer) => {
-        const color = this.#data[layer][currentY][currentX];
-        const newColor = this.#data[layer][newY][newX];
-        if (color !== 0) {
-          if (color !== newColor) {
-            changes.set(`${layer},${newX},${newY}`, [layer, newX, newY, color]);
-          }
-          newSelection.set(`${newX},${newY}`, [newX, newY]);
-        }
-      });
-    });
-    const clearSelection = diffLeftMapPixels(this.#selectionPixels, newSelection);
-    // Move pixels
-    changes.forEach(([layer, newX, newY, color]) => {
-      this.#data[layer][newY][newX] = color;
-      this.#setPixel(newX, newY, color, [layer]);
-      this.#selectionPixels.set(`${newX},${newY}`, [newX, newY]);
-      this.#selection[newY][newX] = 1;
-    });
-    // Select new selection
-    newSelection.forEach(([newX, newY]) => {
-      this.#selectionPixels.set(`${newX},${newY}`, [newX, newY]);
-      this.#selection[newY][newX] = 1;
-    });
-    // Add pixels no longer in the selection as these are all now 0
-    clearSelection.forEach(([clearX, clearY]) => {
-      this.#layer.forEach((layer) => {
-        const color = this.#data[layer][clearY][clearX];
-        if (color !== 0) { // already empty ignore
-          this.#setPixel(clearX, clearY, 0);
-        }
-      });
-      this.#selectionPixels.delete(`${clearX},${clearY}`);
-      this.#selection[clearY][clearX] = 0;
-    });
-
-    // Update render
-    this.$selectionPath.setAttribute('d', bitmaskToPath(this.#selection, { scale: this.size })[0]);
+    if (!this.hasSelection()) { return false; }
+    return this.#transform(() => translateMap(x, y));
   }
 }
 
