@@ -1337,6 +1337,8 @@ export default class PgInputPixelEditor extends HTMLElement {
   }
 
   handlePointerEnter(event: MouseEvent) {
+    // Nothing is drawn while grid editing, so hovering changes nothing.
+    if (this.#gridEditing) { return; }
     if (!this.#isPressed && !this.#isEditing) {
       this.#isEditing = true;
       // base layer to main canvas
@@ -1383,6 +1385,7 @@ export default class PgInputPixelEditor extends HTMLElement {
   }
 
   handlePointerLeave(event: MouseEvent) {
+    if (this.#gridEditing) { return; }
     if (!this.#isPressed) {
       this.#isEditing = false;
       // base layer to main canvas
@@ -1734,6 +1737,13 @@ export default class PgInputPixelEditor extends HTMLElement {
   setGridEditing(editing: boolean) {
     if (editing === this.#gridEditing) { return; }
     this.#cancelGridDrag();
+    if (editing && this.#isEditing && !this.#isPressed) {
+      // Turned on while hovering: back to the plain look until it ends.
+      this.handlePointerLeave(new MouseEvent('pointerleave'));
+      if (this.#inputMode === InputMode.Stamp) {
+        this.handlePointerLeavePreview();
+      }
+    }
     this.#gridEditing = editing;
     this.#gridSelected = null;
     this.$wrapper.classList.toggle('grid-editing', editing);
@@ -1741,6 +1751,10 @@ export default class PgInputPixelEditor extends HTMLElement {
       document.addEventListener('keydown', this.#handleGridEscape, true);
     } else {
       document.removeEventListener('keydown', this.#handleGridEscape, true);
+      // Ended over the canvas (ex: Escape): hover look without re-entering.
+      if (this.$canvas.matches(':hover')) {
+        this.handlePointerEnter(new MouseEvent('pointerenter'));
+      }
     }
     this.#renderGrid();
   }

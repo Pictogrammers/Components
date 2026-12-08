@@ -419,7 +419,7 @@ this.$input.addEventListener('namedlinechange', (e: any) => {
 
 ### Grid Editing
 
-`setGridEditing(true)` turns drawing off and shows:
+`setGridEditing(true)` turns drawing off (including the hover preview, so moving over the canvas doesn't redraw it) and shows:
 
 - A ruler along each edge. Drag from one into the canvas to add a guide relative to that edge, or click it to add one a line in.
 - Guides that can be dragged. Dropping one on (or past) an edge removes it.

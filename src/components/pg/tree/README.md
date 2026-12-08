@@ -96,6 +96,22 @@ this.$tree.addEventListener('remove', (e: any) => {
 });
 ```
 
+## Methods
+
+| Method | Description |
+|---|---|
+| `select(indexes, { append?, scroll? })` | Select an item from code without moving focus, for example to mirror a selection made elsewhere. Collapsed ancestors are expanded and the item is scrolled into view (`scroll: false` to skip). Replaces the selection unless `append: true`. Dispatches `select` only when the selection changes. |
+| `scrollToItem(indexes)` | Scroll an item into view (nearest edge) without focusing or selecting it. Expands collapsed ancestors. |
+| `unselect(indexes)` | Deselect one item. Dispatches `select`. |
+| `unselectAll()` | Clear the selection. Dispatches `select`. |
+
+```typescript
+import PgTree, { TreeSelectOptions } from '@pictogrammers/components/pg/tree';
+
+// Something outside the tree was picked; show it there too.
+this.$tree.select([frameIndex, layerIndex]);
+```
+
 ## Restricting Moves
 
 Set `canMove` to validate drag-and-drop. Returning `false` cancels the move and no `move` event fires.

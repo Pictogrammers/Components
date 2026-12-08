@@ -20,6 +20,13 @@ export type RemovedTreeItem = {
   data: any;
 }
 
+export type TreeSelectOptions = {
+  /** Add to the current selection instead of replacing it. */
+  append?: boolean;
+  /** Scroll the item into view. Defaults to true. */
+  scroll?: boolean;
+}
+
 export type SelectedTreeItem = {
   indexes: number[];
   remove: () => void;
@@ -253,7 +260,7 @@ export default class PgTree extends HTMLElement {
   }
 
   #getItem(indexes: number[]) {
-    return indexes.reduce((acc: any, i) => acc.items[i], this);
+    return indexes.reduce((acc: any, i) => acc?.items?.[i], this);
   }
 
   #getItemElement(indexes: number[]): PgTreeItem | null {
@@ -390,6 +397,58 @@ export default class PgTree extends HTMLElement {
         this.#dispatchSelect();
       }
     };
+  }
+
+  /**
+   * Select an item from code without moving focus. Collapsed ancestors are
+   * expanded and, unless `scroll` is false, the item is scrolled into view.
+   * Replaces the selection unless `append` is true. Dispatches `select` when
+   * the selection changes.
+   */
+  select(indexes: number[], options: TreeSelectOptions = {}) {
+    const { append = false, scroll = true } = options;
+    const item = this.#getItem(indexes);
+    if (!item) { return; }
+    this.#expandAncestors(indexes);
+    const unproxyItem = getProxyValue(item);
+    const key = indexes.join(',');
+    const unchanged = this.#selectedIndexes.has(unproxyItem)
+      && (append || this.#selectedIndexes.size === 1);
+    if (!unchanged) {
+      if (!append) {
+        this.#selectedIndexes.forEach((idxs: any) => {
+          if (idxs.join(',') !== key) { this.#getItem(idxs).selected = false; }
+        });
+        this.#selectedIndexes.clear();
+      }
+      item.selected = true;
+      this.#selectedIndexes.set(unproxyItem, [...indexes]);
+    }
+    this.#lastSelectedIndexes = [...indexes];
+    if (scroll) {
+      this.scrollToItem(indexes);
+    }
+    if (!unchanged) {
+      this.#dispatchSelect();
+    }
+  }
+
+  /**
+   * Scroll an item into view (nearest edge) without focusing it. Collapsed
+   * ancestors are expanded first.
+   */
+  scrollToItem(indexes: number[]) {
+    if (!this.#getItem(indexes)) { return; }
+    this.#expandAncestors(indexes);
+    const element = this.#getItemElement(indexes) as any;
+    element?.$item.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  #expandAncestors(indexes: number[]) {
+    for (let i = 1; i < indexes.length; i++) {
+      const ancestor = this.#getItem(indexes.slice(0, i));
+      if (!ancestor.expanded) { ancestor.expanded = true; }
+    }
   }
 
   unselect(indexes: number[]) {
