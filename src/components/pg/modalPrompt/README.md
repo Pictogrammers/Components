@@ -31,4 +31,4 @@ if (result === null) {
 | okay        | `'Okay'`                    | Okay button label |
 | cancel      | `'Cancel'`                  | Cancel button label |
 
-`close()` resolves with the field's value when `Okay` is clicked (or `Enter` is pressed), and `null` when `Cancel` is clicked or `Escape` is pressed.
+`close()` resolves with the field's value when `Okay` is clicked (or `Enter` is pressed), and `null` when `Cancel` is clicked or `Escape` is pressed. An `Enter` that confirms IME composition (for example Japanese or Chinese input) does not submit.

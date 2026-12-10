@@ -2,6 +2,8 @@ import { Component, Part, Prop } from '@pictogrammers/element';
 
 import template from './popover.html';
 
+import { getOverlayContainer } from '../overlay/overlay';
+
 const layers: Set<HTMLElement> = new Set();
 
 type OmitByPrefix<T, Prefix extends string> = {
@@ -15,7 +17,7 @@ export default class PgPopover extends HTMLElement {
   static create<T extends typeof PgPopover>(this: T, props: Partial<OmitByPrefix<Omit<InstanceType<T>, Exclude<keyof PgPopover, 'source'>>, '$'>>): InstanceType<T> {
     var ele = document.createElement(this.name) as InstanceType<T>;
     props && Object.assign(ele, props);
-    document.body.appendChild(ele);
+    getOverlayContainer().appendChild(ele);
     layers.add(ele);
     return ele;
   }

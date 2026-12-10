@@ -3,43 +3,41 @@ import { Component, Prop, Part } from '@pictogrammers/element';
 import template from './modalConfirm.html';
 import style from './modalConfirm.css';
 
-import PgOverlay from '../overlay/overlay';
+import PgModal from '../modal/modal';
 import PgButton from '../button/button';
+import PgModalHeader from '../modalHeader/modalHeader';
+
+// Side effect imports register the elements; type-only imports are dropped.
+import '../button/button';
+import '../modalHeader/modalHeader';
+import '../modalBody/modalBody';
+import '../modalFooter/modalFooter';
 
 @Component({
   selector: 'pg-modal-confirm',
   template,
   style
 })
-export default class PgModalConfirm extends PgOverlay {
+export default class PgModalConfirm extends PgModal {
   @Prop() header: string = 'Are you sure?';
   @Prop() message: string = 'Are you sure?';
   @Prop() cancel: string = 'Cancel';
   @Prop() okay: string = 'Okay';
 
-  @Part() $header: HTMLDivElement;
+  @Part() $header: PgModalHeader;
   @Part() $headerText: HTMLHeadingElement;
   @Part() $message: HTMLDivElement;
   @Part() $okay: PgButton;
   @Part() $cancel: PgButton;
 
-  #cacheKeydownHandler: any;
+  openCallback() {
+    this.$dialog.setAttribute('aria-describedby', 'message');
+    super.openCallback();
+  }
 
   connectedCallback() {
     this.$okay.addEventListener('click', this.#handleOkay.bind(this));
     this.$cancel.addEventListener('click', this.#handleCancel.bind(this));
-    this.#cacheKeydownHandler ??= this.#handleKeyDown.bind(this);
-    document.addEventListener('keydown', this.#cacheKeydownHandler);
-  }
-
-  disconnectedCallback() {
-    document.removeEventListener('keydown', this.#cacheKeydownHandler);
-  }
-
-  #handleKeyDown(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
-      this.close(null);
-    }
   }
 
   #handleOkay() {

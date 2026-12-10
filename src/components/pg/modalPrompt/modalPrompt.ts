@@ -3,11 +3,15 @@ import { Component, Prop, Part } from '@pictogrammers/element';
 import template from './modalPrompt.html';
 import style from './modalPrompt.css';
 
-import PgOverlay from '../overlay/overlay';
+import PgModal from '../modal/modal';
 import PgButton from '../button/button';
 import PgInputText from '../inputText/inputText';
 import PgModalHeader from '../modalHeader/modalHeader';
 
+// Side effect imports register the elements; type-only imports are dropped.
+import '../button/button';
+import '../inputText/inputText';
+import '../modalHeader/modalHeader';
 import '../modalBody/modalBody';
 import '../modalFooter/modalFooter';
 
@@ -16,7 +20,7 @@ import '../modalFooter/modalFooter';
   template,
   style
 })
-export default class PgModalPrompt extends PgOverlay {
+export default class PgModalPrompt extends PgModal {
   @Prop() header: string = 'Please provide a value';
   @Prop() message: string = '';
   @Prop() value: string = '';
@@ -31,31 +35,28 @@ export default class PgModalPrompt extends PgOverlay {
   @Part() $okay: PgButton;
   @Part() $cancel: PgButton;
 
-  #cacheKeydownHandler: any;
+  openCallback() {
+    this.$dialog.setAttribute('aria-describedby', 'message');
+    super.openCallback();
+  }
 
   connectedCallback() {
     this.$okay.addEventListener('click', this.#handleOkay.bind(this));
     this.$cancel.addEventListener('click', this.#handleCancel.bind(this));
     this.$input.addEventListener('keydown', this.#handleInputKeyDown.bind(this));
-    this.#cacheKeydownHandler ??= this.#handleKeyDown.bind(this);
-    document.addEventListener('keydown', this.#cacheKeydownHandler);
-    this.$input.focus();
-  }
-
-  disconnectedCallback() {
-    document.removeEventListener('keydown', this.#cacheKeydownHandler);
-  }
-
-  #handleKeyDown(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
-      this.close(null);
-    }
   }
 
   #handleInputKeyDown(e: KeyboardEvent) {
-    if (e.key === 'Enter') {
-      this.#handleOkay();
+    if (e.key !== 'Enter') {
+      return;
     }
+    e.preventDefault();
+    // Enter also confirms IME composition (Japanese, Chinese, Korean...).
+    // keyCode 229 catches Safari, where isComposing is already false.
+    if (e.isComposing || e.keyCode === 229) {
+      return;
+    }
+    this.#handleOkay();
   }
 
   #handleOkay() {
@@ -69,6 +70,9 @@ export default class PgModalPrompt extends PgOverlay {
   render(changes) {
     if (changes.header) {
       this.$headerText.textContent = this.header;
+      // The heading lives in another shadow root, so aria-labelledby
+      // cannot reach the field. Name it directly.
+      this.$input.label = this.header;
     }
     if (changes.message) {
       this.$message.textContent = this.message;

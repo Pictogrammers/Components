@@ -1,27 +1,28 @@
-.backdrop {
-  display: flex;
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.6);
-  justify-content: center;
-  align-items: center;
+dialog {
+  padding: 0;
+  border: 0;
+  color: var(--pg-modal-color, inherit);
+  background: var(--pg-modal-background, #fff);
+  border-radius: var(--pg-modal-border-radius, 0.5rem);
+  box-shadow: var(--pg-modal-box-shadow, 0 1px 1rem rgba(0, 0, 0, 0.5));
+  min-width: var(--pg-modal-min-width, 15rem);
 }
-.dialog {
-  background: #fff;
-  border-radius: 0.5rem;
-  box-shadow: 0 1px 1rem rgba(0, 0, 0, 0.5);
+dialog:modal {
+  /* Stop scrolling inside the dialog from chaining to the page */
+  overscroll-behavior: contain;
+}
+dialog::backdrop {
+  background: var(--pg-modal-backdrop, rgba(0, 0, 0, 0.6));
+  /* ::backdrop is not a scroll container unless overflow is set */
   overflow: hidden;
-  min-width: 15rem;
+  overscroll-behavior: contain;
 }
 header {
   border-bottom: 1px solid #ccc;
   background: #f1f1f1;
   padding: 0.75rem 1rem;
 }
-header h2 {
+header :is(h1, h2) {
   font-size: 1.25rem;
   margin: 0;
   font-weight: normal;

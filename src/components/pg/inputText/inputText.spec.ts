@@ -22,13 +22,28 @@ describe('pg-input-text', () => {
     expect(customElements.get(PG_INPUT_TEXT)).toBeDefined();
   });
 
+  it('should delegate focus to the inner input', () => {
+    expect(PgInputText.delegatesFocus).toBe(true);
+  });
+
   it('should only expose known props', () => {
     const props = getProps(PG_INPUT_TEXT);
-    expect(props.length).toBe(4);
+    expect(props.length).toBe(5);
     expect(props).toContain('name');
     expect(props).toContain('value');
     expect(props).toContain('placeholder');
     expect(props).toContain('readOnly');
+    expect(props).toContain('label');
+  });
+
+  it('should name the field with label', () => {
+    const component = selectComponent<PgInputText>(PG_INPUT_TEXT);
+    const { $input } = component;
+    expect($input.hasAttribute('aria-label')).toBe(false);
+    component.label = 'Name';
+    expect($input.getAttribute('aria-label')).toEqual('Name');
+    component.label = '';
+    expect($input.hasAttribute('aria-label')).toBe(false);
   });
 
   it('should default value to empty', () => {

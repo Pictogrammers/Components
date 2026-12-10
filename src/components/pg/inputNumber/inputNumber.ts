@@ -10,6 +10,9 @@ import PgButtonIncrement from '../buttonIncrement/buttonIncrement';
   template,
 })
 export default class PgInputNumber extends HTMLElement {
+  // Focusing the host (or autofocus on it) focuses the inner <input>
+  static delegatesFocus = true;
+
   @Prop() name: string = '';
   @Prop(normalizeFloat) value: number = 0;
   @Prop(normalizeFloat) min: number = -1 * Number.MAX_SAFE_INTEGER;
@@ -48,6 +51,10 @@ export default class PgInputNumber extends HTMLElement {
     this.$buttonPlus.addEventListener('finish', (e: any) => {
       this.#triggerChange(this.value);
     });
+  }
+
+  focus(options?: FocusOptions) {
+    this.$input.focus(options);
   }
 
   skipValue = false;

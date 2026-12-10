@@ -1,21 +1,9 @@
-<div class="backdrop">
-  <div class="dialog"
-    role="dialog"
-    id="dialog1"
-    aria-labelledby="dialog_label"
-    aria-modal="true">
-    <pg-modal-header part="header">
-      <h2 id="dialog_label"
-        class="dialog_label"
-        part="headerText">
-        Alert
-      </h2>
-    </pg-modal-header>
-    <pg-modal-body>
-      <p part="message"></p>
-    </pg-modal-body>
-    <pg-modal-footer>
-      <pg-button part="okay" variant="brand">Okay</pg-button>
-    </pg-modal-footer>
-  </div>
-</div>
+<pg-modal-header part="header">
+  <h1 part="headerText">Alert</h1>
+</pg-modal-header>
+<pg-modal-body>
+  <p part="message" id="message"></p>
+</pg-modal-body>
+<pg-modal-footer>
+  <pg-button part="okay" variant="brand" autofocus>Okay</pg-button>
+</pg-modal-footer>

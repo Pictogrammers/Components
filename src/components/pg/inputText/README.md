@@ -18,6 +18,7 @@ import { PgInputText } from '@pictogrammers/components/pgInputText';
 | name        |          | Unique name in `pg-form` |
 | value       |          | Field value |
 | placeholder |          | Placeholder text |
+| label       | Yes      | Accessible name (`aria-label`) for the field when no visible `<label>` can reference it |
 
 ## Events
 

@@ -3,10 +3,13 @@ import { Component, Prop, Part } from '@pictogrammers/element';
 import template from './modalAlert.html';
 import style from './modalAlert.css';
 
-import PgOverlay from '../overlay/overlay';
+import PgModal from '../modal/modal';
 import PgButton from '../button/button';
 import PgModalHeader from '../modalHeader/modalHeader';
 
+// Side effect imports register the elements; type-only imports are dropped.
+import '../button/button';
+import '../modalHeader/modalHeader';
 import '../modalBody/modalBody';
 import '../modalFooter/modalFooter';
 
@@ -15,7 +18,7 @@ import '../modalFooter/modalFooter';
   template,
   style
 })
-export default class PgModalAlert extends PgOverlay {
+export default class PgModalAlert extends PgModal {
   @Prop() header: string = 'Are you sure?';
   @Prop() message: string = 'Are you sure?';
 
@@ -24,22 +27,13 @@ export default class PgModalAlert extends PgOverlay {
   @Part() $message: HTMLDivElement;
   @Part() $okay: PgButton;
 
-  #cacheKeydownHandler: any;
+  openCallback() {
+    this.$dialog.setAttribute('aria-describedby', 'message');
+    super.openCallback();
+  }
 
   connectedCallback() {
     this.$okay.addEventListener('click', this.#handleOkay.bind(this));
-    this.#cacheKeydownHandler ??= this.#handleKeyDown.bind(this);
-    document.addEventListener('keydown', this.#cacheKeydownHandler);
-  }
-
-  disconnectedCallback() {
-    document.removeEventListener('keydown', this.#cacheKeydownHandler);
-  }
-
-  #handleKeyDown(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
-      this.close(null);
-    }
   }
 
   #handleOkay() {

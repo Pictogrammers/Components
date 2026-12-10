@@ -7,16 +7,44 @@ type OmitByPrefix<T, Prefix extends string> = {
   [K in keyof T as K extends `${Prefix}${string}` ? never : K]: T[K];
 };
 
+/**
+ * Where new overlays should be appended.
+ *
+ * An open modal `<dialog>` makes everything outside of it inert, so a menu or
+ * popover appended to `document.body` would be unclickable and hidden from
+ * assistive technology. Overlays opened while a modal is open go inside the
+ * topmost modal's `<dialog>` instead.
+ */
+export function getOverlayContainer(): HTMLElement {
+  for (const layer of [...layers].reverse()) {
+    const $dialog = layer.shadowRoot?.querySelector('dialog');
+    if ($dialog?.isConnected && $dialog.matches(':modal')) {
+      return $dialog;
+    }
+  }
+  return document.body;
+}
+
 @Component()
 export default class PgOverlay extends HTMLElement {
   static open<T extends typeof PgOverlay>(this: T, props: Partial<OmitByPrefix<Omit<InstanceType<T>, keyof PgOverlay>, '$'>>): Promise<any> {
-    var ele = document.createElement(this.name);
+    var ele = document.createElement(this.name) as PgOverlay;
     props && Object.assign(ele, props);
-    document.body.appendChild(ele);
+    getOverlayContainer().appendChild(ele);
     layers.add(ele);
-    return new Promise((resolve) => {
+    const promise = new Promise((resolve) => {
       promises.set(ele, resolve);
     });
+    ele.openCallback();
+    return promise;
+  }
+
+  /**
+   * Runs after `open()` has connected the overlay. Its shadow DOM exists,
+   * but a subclass `connectedCallback` may not have run yet.
+   */
+  openCallback() {
+
   }
 
   // Focus runs before the browser settles the overlay's position, and a

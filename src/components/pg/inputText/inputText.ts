@@ -9,10 +9,14 @@ import style from './inputText.css';
   template
 })
 export default class PgInputText extends HTMLElement {
+  // Focusing the host (or autofocus on it) focuses the inner <input>
+  static delegatesFocus = true;
+
   @Prop() name: string = '';
   @Prop() value: string = '';
   @Prop() placeholder: string = '';
   @Prop() readOnly: boolean = false;
+  @Prop() label: string = '';
 
   @Part() $input: HTMLInputElement;
 
@@ -41,6 +45,13 @@ export default class PgInputText extends HTMLElement {
     }
     if (changes.readOnly) {
       this.$input.readOnly = this.readOnly;
+    }
+    if (changes.label) {
+      if (this.label) {
+        this.$input.setAttribute('aria-label', this.label);
+      } else {
+        this.$input.removeAttribute('aria-label');
+      }
     }
     this.skipValue = false;
   }

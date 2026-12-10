@@ -24,6 +24,10 @@ describe('pg-input-number', () => {
     expect(customElements.get(PG_INPUT_NUMBER)).toBeDefined();
   });
 
+  it('should delegate focus to the inner input', () => {
+    expect(PgInputNumber.delegatesFocus).toBe(true);
+  });
+
   it('should only expose known props', () => {
     const props = getProps(PG_INPUT_NUMBER);
     expect(props.length).toBe(8);

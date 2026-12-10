@@ -11,6 +11,9 @@ const variants = ['neutral', 'brand'];
   template
 })
 export default class PgButton extends HTMLElement {
+  // Focusing the host (or autofocus on it) focuses the inner <button>
+  static delegatesFocus = true;
+
   @Prop(normalizeString) variant: string = 'neutral';
   @Prop(normalizeBoolean) active: boolean = false;
   @Prop(normalizeBoolean) block: boolean = false;
@@ -50,6 +53,10 @@ export default class PgButton extends HTMLElement {
     if (changes.block) {
       this.$button.classList.toggle('block', this.block);
     }
+  }
+
+  focus(options?: FocusOptions) {
+    this.$button.focus(options);
   }
 
   getBoundingClientRect(): DOMRect {

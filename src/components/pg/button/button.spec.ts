@@ -33,4 +33,14 @@ describe('pg-button', () => {
     expect(props).toContain('end');
   });
 
+  it('should delegate focus to the inner button', () => {
+    expect(PgButton.delegatesFocus).toBe(true);
+  });
+
+  it('should focus the inner button', () => {
+    const component = selectComponent<PgButton>(PG_BUTTON);
+    component.focus();
+    expect(component.shadowRoot!.activeElement).toBe(component.$button);
+  });
+
 });

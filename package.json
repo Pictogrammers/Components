@@ -1,7 +1,7 @@
 {
   "name": "@pictogrammers/components",
   "type": "module",
-  "version": "0.6.3",
+  "version": "0.6.5",
   "license": "MIT",
   "author": "Austin Andrews",
   "files": [
@@ -33,7 +33,7 @@
   },
   "devDependencies": {
     "@babel/plugin-proposal-decorators": "^7.29.7",
-    "@pictogrammers/element": "^0.0.88",
+    "@pictogrammers/element": "^0.0.89",
     "@pictogrammers/element-esbuild": "^0.0.34",
     "@pictogrammers/fnt": "^1.2.0",
     "@pictogrammers/node-connector": "^0.9.11",
