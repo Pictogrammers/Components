@@ -48,3 +48,4 @@ Disabled items are skipped.
 | CSS Variables       | Default   | Description |
 | ------------------- | --------- | ----------- |
 | `--pg-accordion-border-color` | `#D9D6DC` | Top border. Items draw their own bottom border, see `pg-accordion-item`. |
+| `--pg-accordion-border-top-width` | `1px` | Top border width; `0` removes it and the space it takes. |
