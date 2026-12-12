@@ -57,15 +57,51 @@
   flex-direction: column;
   grid-column: 1;
   grid-row: 2;
+  anchor-name: --pg-app-main;
 }
 
+/*
+  Home is a popover (top layer, closes on outside click / Escape) laid
+  over main. Only shown while open: the UA hides closed popovers, but an
+  author `display` would override that.
+*/
 [part=home] {
-  display: flex;
   flex-direction: column;
-  grid-column: 1 / 2;
-  grid-row: 2;
+  padding: 0;
+  border: 0;
+  color: inherit;
   background-color: #fff;
-  position: relative;
+  /* The tab notch (::before) sits above the popover */
+  overflow: visible;
+}
+
+[part=home]:popover-open {
+  display: flex;
+}
+
+@supports (top: anchor(top)) {
+  [part=home] {
+    position-anchor: --pg-app-main;
+    margin: 0;
+    top: anchor(top);
+    right: anchor(right);
+    bottom: anchor(bottom);
+    left: anchor(left);
+    width: auto;
+    height: auto;
+  }
+}
+
+/* No anchor positioning: app.ts measures main into these */
+@supports not (top: anchor(top)) {
+  [part=home] {
+    margin: 0;
+    inset: auto;
+    top: var(--pg-app-_home-top, 0);
+    left: var(--pg-app-_home-left, 0);
+    width: var(--pg-app-_home-width, auto);
+    height: var(--pg-app-_home-height, auto);
+  }
 }
 
 [part=home]::before {
@@ -79,8 +115,4 @@
 
 [part=home].selected {
   background-color: #fff;
-}
-
-.hide {
-  display: none;
 }

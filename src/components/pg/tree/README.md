@@ -112,6 +112,8 @@ import PgTree, { TreeSelectOptions } from '@pictogrammers/components/pg/tree';
 this.$tree.select([frameIndex, layerIndex]);
 ```
 
+`items` can also be changed directly (ex: `items.splice(index, 1)`). The selection follows: selected items that moved keep their selection at their new indexes, and removed ones are dropped. This catches up on the next method call or user interaction, without a `select` event for the removal.
+
 ## Restricting Moves
 
 Set `canMove` to validate drag-and-drop. Returning `false` cancels the move and no `move` event fires.

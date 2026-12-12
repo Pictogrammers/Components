@@ -70,6 +70,7 @@ export default class PgTree extends HTMLElement {
     });
     this.$items.addEventListener('move', (e: any) => {
       e.stopPropagation();
+      this.#syncSelection();
       const selectedIdxsList = [...this.#selectedIndexes.values()] as number[][];
       if (this.canMove && !this.canMove(
         selectedIdxsList.map((idxs) => [...idxs]),
@@ -113,6 +114,7 @@ export default class PgTree extends HTMLElement {
     });
     this.$items.addEventListener('select', (e: any) => {
       e.stopPropagation();
+      this.#syncSelection();
       const { indexes, type, ctrlKey, shiftKey } = e.detail;
       const item = this.#getItem(indexes);
       const unproxyItem = getProxyValue(item);
@@ -163,6 +165,9 @@ export default class PgTree extends HTMLElement {
       }
     });
     this.$items.addEventListener('keydown', (e: any) => {
+      if (e.key === 'Escape' || e.key === 'Delete') {
+        this.#syncSelection();
+      }
       if (e.key === 'Escape') {
         this.#selectedIndexes.forEach((idxs: any) => this.#getItem(idxs).selected = false);
         this.#selectedIndexes.clear();
@@ -191,6 +196,7 @@ export default class PgTree extends HTMLElement {
     });
     this.$items.addEventListener('itemdragstart', (e: any) => {
       const { indexes, callback, ctrlKey } = e.detail;
+      this.#syncSelection();
       const item = this.#getItem(indexes);
       const unproxyItem = getProxyValue(item);
       if (!ctrlKey && this.#selectedIndexes.size && !this.#selectedIndexes.has(unproxyItem)) {
@@ -261,6 +267,46 @@ export default class PgTree extends HTMLElement {
 
   #getItem(indexes: number[]) {
     return indexes.reduce((acc: any, i) => acc?.items?.[i], this);
+  }
+
+  /**
+   * Bring the selection up to date with `items`, which the host may have
+   * changed directly (ex: spliced out a selected item). Selected items that
+   * moved get their new indexes; removed ones are dropped.
+   */
+  #syncSelection() {
+    if (this.#lastSelectedIndexes && !this.#getItem(this.#lastSelectedIndexes)) {
+      this.#lastSelectedIndexes = null;
+    }
+    let stale = false;
+    this.#selectedIndexes.forEach((idxs: number[], key: any) => {
+      const item = this.#getItem(idxs);
+      if (!item || getProxyValue(item) !== key) { stale = true; }
+    });
+    if (!stale) { return; }
+    const located = new Map<any, number[]>();
+    const traverse = (items: any[] | undefined, prefix: number[]) => {
+      items?.forEach((item: any, i: number) => {
+        const indexes = [...prefix, i];
+        const key = getProxyValue(item);
+        if (this.#selectedIndexes.has(key)) { located.set(key, indexes); }
+        traverse(item.items, indexes);
+      });
+    };
+    traverse(this.items, []);
+    // Keep the selection order.
+    const next = new Map();
+    this.#selectedIndexes.forEach((_: number[], key: any) => {
+      const indexes = located.get(key);
+      if (indexes) {
+        next.set(key, indexes);
+      } else if (key) {
+        // Removed: not shown, so the raw object is enough. Not selected if
+        // the host adds it back.
+        key.selected = false;
+      }
+    });
+    this.#selectedIndexes = next;
   }
 
   #getItemElement(indexes: number[]): PgTreeItem | null {
@@ -380,6 +426,7 @@ export default class PgTree extends HTMLElement {
       indexes,
       remove: () => {
         // Clear flags before removing, while the stored indexes are valid.
+        this.#syncSelection();
         this.#selectedIndexes.forEach((idxs: any) => this.#getItem(idxs).selected = false);
         const data = this.#removeItem(indexes);
         this.#selectedIndexes.clear();
@@ -393,6 +440,7 @@ export default class PgTree extends HTMLElement {
         return parent.length === 0 ? this : this.#getItem(parent);
       },
       move: (item: SelectedTreeItem, position: string) => {
+        this.#syncSelection();
         this.#batchMove([indexes], item.indexes, position);
         this.#dispatchSelect();
       }
@@ -407,6 +455,7 @@ export default class PgTree extends HTMLElement {
    */
   select(indexes: number[], options: TreeSelectOptions = {}) {
     const { append = false, scroll = true } = options;
+    this.#syncSelection();
     const item = this.#getItem(indexes);
     if (!item) { return; }
     this.#expandAncestors(indexes);
@@ -452,7 +501,9 @@ export default class PgTree extends HTMLElement {
   }
 
   unselect(indexes: number[]) {
+    this.#syncSelection();
     const item = this.#getItem(indexes);
+    if (!item) { return; }
     const unproxyItem = getProxyValue(item);
     item.selected = false;
     this.#selectedIndexes.delete(unproxyItem);
@@ -460,6 +511,7 @@ export default class PgTree extends HTMLElement {
   }
 
   unselectAll() {
+    this.#syncSelection();
     this.#selectedIndexes.forEach((idxs: any) => this.#getItem(idxs).selected = false);
     this.#selectedIndexes.clear();
     this.#dispatchSelect();

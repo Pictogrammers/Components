@@ -2,12 +2,18 @@
   display: inline-flex;
 }
 
+/*
+ * Sized by variables set from `width`, `height`, `size` and `gridSize`, so
+ * zooming (`size`) only restyles: no canvas is redrawn or reallocated.
+ * --pg-columns / --pg-rows: pixels across / down
+ * --pg-cell: pixel size, --pg-gap: grid line, --pg-total: both
+ */
 [part="wrapper"] {
-  display: grid;
-  grid-template-columns: auto;
-  grid-template-rows: auto;
+  display: block;
   position: relative;
   outline: 0;
+  width: calc(var(--pg-columns) * var(--pg-total) - var(--pg-gap));
+  height: calc(var(--pg-rows) * var(--pg-total) - var(--pg-gap));
 }
 
 [part="wrapper"]:not(.ignore):focus-visible::before {
@@ -23,17 +29,62 @@
 }
 
 canvas {
-  grid-column: 1;
-  grid-row: 1;
+  position: absolute;
+  left: 0;
+  top: 0;
   touch-action: none;
   user-select: none;
   outline: 0;
 }
 
+/*
+ * One canvas pixel per image pixel, scaled up to the cell size. The
+ * canvases span the trailing grid line too (masked out, past the wrapper)
+ * so every pixel scales by the same whole number.
+ */
+.cells {
+  width: calc(var(--pg-columns) * var(--pg-total));
+  height: calc(var(--pg-rows) * var(--pg-total));
+  image-rendering: pixelated;
+  /* Grid lines are holes, showing what is behind the editor. */
+  mask-image:
+    linear-gradient(to right, #000 var(--pg-cell), transparent 0),
+    linear-gradient(#000 var(--pg-cell), transparent 0);
+  mask-size: var(--pg-total) var(--pg-total);
+  mask-composite: intersect;
+}
+
+/* Hovered: painted pixels get a white edge, the color inset 1px. */
+[part="wrapper"].active [part="canvas"] {
+  mask-image:
+    linear-gradient(to right, transparent 1px, #000 1px calc(var(--pg-cell) - 1px), transparent 0),
+    linear-gradient(transparent 1px, #000 1px calc(var(--pg-cell) - 1px), transparent 0);
+}
+
+/* White under painted pixels, seen as their edge while hovered. */
+[part="editBase"] {
+  pointer-events: none;
+  visibility: hidden;
+}
+
+[part="wrapper"].active [part="editBase"] {
+  visibility: visible;
+}
+
+/* Shape and stamp previews, only sized while one is shown. */
+[part="preview"],
+[part="guides"] {
+  pointer-events: none;
+}
+
 svg {
   pointer-events: none;
-  grid-column: 1;
-  grid-row: 1;
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: calc(var(--pg-columns) * var(--pg-total));
+  height: calc(var(--pg-rows) * var(--pg-total));
+  overflow: visible;
 }
 
 path {

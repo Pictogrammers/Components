@@ -6,7 +6,7 @@ import { InputMode } from './utils/inputMode';
 import cloneGrid from './utils/cloneGrid';
 import getEllipsePixels from './utils/getEllipsePixels';
 import getEllipseOutlinePixels from './utils/getEllipseOutlinePixels';
-import { WHITE, Pixel } from './utils/constants';
+import { WHITE, Pixel, Bounds, clipPixels } from './utils/constants';
 import getLinePixels from './utils/getLinePixels';
 import getRectanglePixels from './utils/getRectanglePixels';
 import getLassoPixels from './utils/getLassoPixels';
@@ -14,7 +14,6 @@ import getRectangleOutlinePixels from './utils/getRectangleOutlinePixels';
 import fillGrid from './utils/fillGrid';
 import iterateGrid from './utils/interateGrid';
 import bitmaskToPath from './utils/bitmapToMask';
-import createLayer from './utils/createLayer';
 import diffGrid from './utils/diffGrid';
 import { getGuides } from './utils/getGuides';
 import { getOutline } from './utils/getOutline';
@@ -43,7 +42,6 @@ import {
   getGuideMax,
   getGuideOffset,
   getGuidePosition,
-  gridLineToPixel,
   isHorizontalEdge,
   normalizeGuides,
   normalizeNamedLines,
@@ -59,6 +57,8 @@ export type Symmetry = 'none' | 'horizontal' | 'vertical' | 'both';
 export type NamedLineSide = 'auto' | 'left' | 'right';
 
 type GridTarget = { type: 'guide', index: number } | { type: 'line', name: string };
+// Inclusive cell rectangle
+type PreviewArea = { minX: number, minY: number, maxX: number, maxY: number };
 
 interface GridDrag {
   target: GridTarget;
@@ -174,8 +174,41 @@ interface Grid {
   horizontal: GridItem[]
 }
 
-function toColor([r, g, b, a]: Color) {
-  return `rgba(${r}, ${g}, ${b}, ${a})`;
+const EMPTY_COLOR: Color = [0, 0, 0, 0];
+
+/**
+ * CSS offset of a grid line, centered on it. Like gridLineToPixel() but
+ * read from the wrapper's size variables, so it follows zoom without a
+ * re-render.
+ */
+function gridLineToCss(position: number) {
+  return `calc(${position} * var(--pg-total) - var(--pg-gap) / 2)`;
+}
+
+// Checkerboard tiles (data URLs) by `${size}:${gridSize}`.
+const checkerTiles = new Map<string, string>();
+
+/**
+ * One cell of the transparency checkerboard, its grid line included:
+ * white with two gray quarters. Tiled behind the pixels.
+ */
+function getCheckerTile(size: number, gridSize: number) {
+  const key = `${size}:${gridSize}`;
+  let tile = checkerTiles.get(key);
+  if (tile) { return tile; }
+  const total = size + gridSize;
+  const canvas = document.createElement('canvas');
+  canvas.width = total;
+  canvas.height = total;
+  const context = canvas.getContext('2d') as CanvasRenderingContext2D;
+  context.fillStyle = WHITE;
+  context.fillRect(0, 0, total, total);
+  context.fillStyle = '#DDD';
+  context.fillRect(Math.ceil(size / 2), 0, Math.floor(size / 2), Math.floor(size / 2));
+  context.fillRect(0, Math.floor(size / 2), Math.ceil(size / 2), Math.ceil(size / 2));
+  tile = canvas.toDataURL();
+  checkerTiles.set(key, tile);
+  return tile;
 }
 
 @Component({
@@ -193,6 +226,8 @@ export default class PgInputPixelEditor extends HTMLElement {
 
   @Part() $wrapper: HTMLDivElement;
   @Part() $canvas: HTMLCanvasElement;
+  @Part() $editBase: HTMLCanvasElement;
+  @Part() $preview: HTMLCanvasElement;
   @Part() $selection: SVGSVGElement;
   @Part() $selectionPath: SVGPathElement;
   @Part() $selectionPathPreview: SVGPathElement;
@@ -238,9 +273,6 @@ export default class PgInputPixelEditor extends HTMLElement {
   #selectionPixels = new Map<string, number[]>(); // 'x,y', [x, y]
   #selection: number[][] = [];
   #export: number[][] = [];
-  // Color index currently painted on screen per cell (topmost visible
-  // layer). Lets #redraw skip cells that were and still are blank.
-  #display: number[][] = [];
   #grid: Grid = { vertical: [], horizontal: [] };
   #undoHistory: History[] = [];
   #redoHistory: History[] = [];
@@ -250,20 +282,33 @@ export default class PgInputPixelEditor extends HTMLElement {
     [0, 0, 0, 0],
     [0, 0, 0, 1],
   ];
-  #baseLayer: HTMLCanvasElement;
-  #baseLayerContext: CanvasRenderingContext2D;
-  #editLayer: HTMLCanvasElement;
-  #editLayerContext: CanvasRenderingContext2D;
-  #noEditLayer: HTMLCanvasElement;
-  #noEditLayerContext: CanvasRenderingContext2D;
-  #previewLayer: HTMLCanvasElement;
-  #previewLayerContext: CanvasRenderingContext2D;
+  // The canvases hold one canvas pixel per image pixel and are scaled up
+  // by CSS, so zooming never repaints them. Pixels are written to these
+  // buffers and put on the canvases once per task, see #flushCells().
+  #cells: ImageData;
+  #editBaseContext: CanvasRenderingContext2D;
+  #editBaseCells: ImageData;
+  // Cells written since the last flush.
+  #dirty: PreviewArea | null = null;
+  // Full size canvas for shape and stamp previews, see #getPreviewContext().
+  #previewContext: CanvasRenderingContext2D;
+  // Set by applyGuides(), drawn under the pixels.
+  #guidesCanvas: HTMLCanvasElement | null = null;
+  // Listeners are on the shadow root's own elements, which stay across a
+  // reconnect (ex: the editor moved in the page): wire them up once.
+  #wired = false;
 
   connectedCallback() {
+    if (this.#wired) { return; }
     // Init
     const context = this.$canvas.getContext('2d');
-    if (context === null) { return; }
+    const editBaseContext = this.$editBase.getContext('2d');
+    const previewContext = this.$preview.getContext('2d');
+    if (context === null || editBaseContext === null || previewContext === null) { return; }
     this.#context = context;
+    this.#editBaseContext = editBaseContext;
+    this.#previewContext = previewContext;
+    this.#wired = true;
     // Wire Up Events
     this.$canvas.addEventListener(
       'contextmenu',
@@ -342,38 +387,31 @@ export default class PgInputPixelEditor extends HTMLElement {
   }
 
   render(changes) {
-    if (changes.width || changes.height || changes.size || changes.transparent) {
+    if (changes.width || changes.height) {
       this.#init();
+    } else if (changes.size || changes.gridSize) {
+      this.#applySize();
+    } else if (changes.transparent) {
+      this.#applyBackground();
     }
   }
 
   #reset = true;
+  /**
+   * Size the canvases to `width` x `height` and repaint them. The data is
+   * cleared instead on the first call and after reset().
+   */
   #init() {
-    const totalSize = this.size + this.gridSize;
-    const actualWidth = this.width * totalSize - this.gridSize;
-    const actualHeight = this.height * totalSize - this.gridSize;
-    this.$canvas.width = actualWidth;
-    this.$canvas.height = actualHeight;
-    this.#context.clearRect(0, 0, actualWidth, actualHeight);
-    [this.#baseLayer, this.#baseLayerContext] = createLayer(actualWidth, actualHeight);
-    [this.#editLayer, this.#editLayerContext] = createLayer(actualWidth, actualHeight);
-    [this.#noEditLayer, this.#noEditLayerContext] = createLayer(actualWidth, actualHeight);
-    [this.#previewLayer, this.#previewLayerContext] = createLayer(actualWidth, actualHeight);
-    if (this.transparent) {
-      for (let y = 0; y < this.height; y++) {
-        for (let x = 0; x < this.width; x++) {
-          this.#baseLayerContext.fillStyle = WHITE;
-          this.#baseLayerContext.fillRect(x * totalSize, y * totalSize, this.size + 1, this.size + 1);
-          this.#baseLayerContext.fillStyle = '#DDD';
-          this.#baseLayerContext.fillRect(x * totalSize + Math.ceil(this.size / 2), y * totalSize, Math.floor(this.size / 2), Math.floor(this.size / 2));
-          this.#baseLayerContext.fillRect(x * totalSize, y * totalSize + Math.floor(this.size / 2), Math.ceil(this.size / 2), Math.ceil(this.size / 2));
-        }
-      }
-    } else {
-      this.#baseLayerContext.clearRect(0, 0, actualWidth, actualHeight);
-    }
-    this.$selection.setAttribute('viewBox', `0 0 ${this.width * this.size} ${this.height * this.size}`);
-    this.#updateSymmetryGuide();
+    // One canvas pixel per image pixel, see #applySize() for the scaling.
+    const width = Math.max(1, this.width);
+    const height = Math.max(1, this.height);
+    this.$canvas.width = width;
+    this.$canvas.height = height;
+    this.$editBase.width = width;
+    this.$editBase.height = height;
+    this.#cells = this.#context.createImageData(width, height);
+    this.#editBaseCells = this.#editBaseContext.createImageData(width, height);
+    this.#dirty = null;
     if (this.#reset) {
       // No default layer: callers (e.g. addLayer()) are expected to build
       // up #layers/#data explicitly. A seeded "Layer 1" here used to sit
@@ -384,18 +422,65 @@ export default class PgInputPixelEditor extends HTMLElement {
       this.#layers = [];
       this.#data = [];
       this.#export = fillGrid(this.width, this.height);
-      this.#display = fillGrid(this.width, this.height);
       this.#selectionPreview = fillGrid(this.width, this.height);
       this.#selection = fillGrid(this.width, this.height);
+      this.#selectionPixels.clear();
       this.#reset = false;
       this.#undoHistory = [];
       this.#redoHistory = [];
     } else {
       this.#redraw();
     }
-    this.#updateGrid();
+    this.#applySize();
     // Guides follow the edges they are relative to.
     this.#renderGrid();
+  }
+
+  /**
+   * Apply `size` and `gridSize` (zoom). Only restyles: the pixels are
+   * scaled by CSS. Overlays drawn at full size (selection outline, guides,
+   * previews) are redrawn, and only when they are shown.
+   */
+  #applySize() {
+    const total = this.size + this.gridSize;
+    const style = this.$wrapper.style;
+    style.setProperty('--pg-columns', `${this.width}`);
+    style.setProperty('--pg-rows', `${this.height}`);
+    style.setProperty('--pg-cell', `${this.size}px`);
+    style.setProperty('--pg-gap', `${this.gridSize}px`);
+    style.setProperty('--pg-total', `${total}px`);
+    this.$selection.setAttribute('viewBox', `0 0 ${this.width * total} ${this.height * total}`);
+    this.#updateSymmetryGuide();
+    this.#renderSelection();
+    if (!this.$selectionPathPreview.classList.contains('hide')) {
+      this.$selectionPathPreview.setAttribute('d', this.#selectionPathData(this.#selectionPreview));
+    }
+    // A preview being shown is drawn again by the next pointer move.
+    this.#clearShapePreview();
+    this.#clearStampPreview();
+    this.#drawGuides();
+    this.#applyBackground();
+    // Guides and named lines are placed by CSS, except grid editing's
+    // handles which measure themselves.
+    if (this.#gridEditing) {
+      this.#renderGrid();
+    }
+  }
+
+  /**
+   * Transparency checkerboard behind the pixels, `transparent` only.
+   */
+  #applyBackground() {
+    this.$wrapper.style.backgroundImage = this.transparent
+      ? `url(${getCheckerTile(this.size, this.gridSize)})`
+      : '';
+  }
+
+  /**
+   * Selection outline path for a selection grid, in the svg's pixels.
+   */
+  #selectionPathData(grid: number[][]) {
+    return bitmaskToPath(grid, { scale: this.size + this.gridSize })[0] ?? '';
   }
 
   /**
@@ -435,7 +520,6 @@ export default class PgInputPixelEditor extends HTMLElement {
     // backfilled with 0 when growing, before anything reads from them.
     this.#data.forEach((layer) => this.#resizeGrid(layer, this.width, this.height));
     this.#resizeGrid(this.#export, this.width, this.height);
-    this.#resizeGrid(this.#display, this.width, this.height);
     this.#resizeGrid(this.#selection, this.width, this.height);
     this.#resizeGrid(this.#selectionPreview, this.width, this.height);
     // Drop selection pixels that now fall outside the canvas so the
@@ -449,21 +533,20 @@ export default class PgInputPixelEditor extends HTMLElement {
       this.$selectionPath.classList.toggle('hide', true);
     }
 
-    // Repaint every cell showing (or about to show) a color: the topmost
-    // visible layer wins. Cells blank both before and after are skipped,
-    // which keeps the common case cheap since #drawCell does real canvas
-    // work per call. Cells that were painted but are now blank (removed
-    // color, hidden layer, removed layer) still get cleared to background.
+    // Write every pixel to the buffers, then put them on the canvases once.
+    const exportLayers = this.getExportLayerIndexes();
     let exportChanged = false;
     for (let y = 0; y < this.height; y++) {
       for (let x = 0; x < this.width; x++) {
-        if (this.#getDisplayColor(x, y) !== 0 || this.#display[y][x] !== 0) {
-          this.#drawCell(x, y);
-        }
-        if (this.#updateExport(x, y)) {
+        this.#writeCell(x, y);
+        if (this.#updateExport(x, y, exportLayers)) {
           exportChanged = true;
         }
       }
+    }
+    if (this.width > 0 && this.height > 0) {
+      this.#dirty = { minX: 0, minY: 0, maxX: this.width - 1, maxY: this.height - 1 };
+      this.#flushCells();
     }
     if (exportChanged) {
       this.#delayedChange();
@@ -529,7 +612,7 @@ export default class PgInputPixelEditor extends HTMLElement {
       this.#selectionPreview[y][x] = 1;
     });
     this.$selectionPathPreview.classList.toggle('hide', false);
-    this.$selectionPathPreview.setAttribute('d', bitmaskToPath(this.#selectionPreview, { scale: this.size })[0]);
+    this.$selectionPathPreview.setAttribute('d', this.#selectionPathData(this.#selectionPreview));
   }
 
   #clearSelectionPreview() {
@@ -586,46 +669,55 @@ export default class PgInputPixelEditor extends HTMLElement {
   /**
    * Paint a single cell with whatever the topmost visible layer holds. A
    * pixel painted on a lower (or hidden) layer therefore never covers a
-   * visible pixel above it.
+   * visible pixel above it. Shown at the end of the current task, so a
+   * stroke or fill touching many cells puts them on the canvas once.
    */
   #drawCell(x: number, y: number) {
-    const color = this.#getDisplayColor(x, y);
-    this.#display[y][x] = color;
-    const [, , , alpha] = this.#colors[color] ?? [0, 0, 0, 0];
-    const totalSize = this.size + this.gridSize;
-    // Edit Layer
-    this.#context.clearRect(x * totalSize, y * totalSize, this.size, this.size);
-    this.#editLayerContext.clearRect(x * totalSize, y * totalSize, this.size, this.size);
-    this.#noEditLayerContext.clearRect(x * totalSize, y * totalSize, this.size, this.size);
-    // Edit layer
-    if (alpha !== 0) {
-      this.#editLayerContext.fillStyle = WHITE;
-      this.#editLayerContext.fillRect(
-        x * totalSize - (this.gridSize) + 1,
-        y * totalSize - (this.gridSize) + 1,
-        this.size + (this.gridSize * 2) - 2,
-        this.size + (this.gridSize * 2) - 2
-      );
-      this.#editLayerContext.fillStyle = toColor(this.#colors[color]);
-      this.#editLayerContext.fillRect(x * totalSize + 1, y * totalSize + 1, this.size - 2, this.size - 2);
+    this.#writeCell(x, y);
+    const dirty = this.#dirty;
+    if (dirty) {
+      dirty.minX = Math.min(dirty.minX, x);
+      dirty.maxX = Math.max(dirty.maxX, x);
+      dirty.minY = Math.min(dirty.minY, y);
+      dirty.maxY = Math.max(dirty.maxY, y);
+    } else {
+      this.#dirty = { minX: x, maxX: x, minY: y, maxY: y };
+      queueMicrotask(() => this.#flushCells());
     }
-    // No Edit layer
-    if (alpha !== 0) {
-      this.#noEditLayerContext.fillStyle = toColor(this.#colors[color]);
-      this.#noEditLayerContext.fillRect(x * totalSize, y * totalSize, this.size, this.size);
-    }
-    // base layer to main canvas
-    this.#context.drawImage(
-      this.#baseLayer,
-      x * totalSize, y * totalSize, this.size + 2, this.size + 2,
-      x * totalSize, y * totalSize, this.size + 2, this.size + 2
-    );
-    // editing layer to main canvas
-    this.#context.drawImage(
-      this.#isEditing ? this.#editLayer : this.#noEditLayer,
-      x * totalSize, y * totalSize, this.size + 2, this.size + 2,
-      x * totalSize, y * totalSize, this.size + 2, this.size + 2
-    );
+  }
+
+  /**
+   * Write the color shown at x, y to the pixel buffers: the color itself,
+   * and opaque white under it for the hovered look.
+   */
+  #writeCell(x: number, y: number) {
+    const [r, g, b, a] = this.#colors[this.#getDisplayColor(x, y)] ?? EMPTY_COLOR;
+    const alpha = Math.round(a * 255);
+    const i = (y * this.#cells.width + x) * 4;
+    const cells = this.#cells.data;
+    cells[i] = r;
+    cells[i + 1] = g;
+    cells[i + 2] = b;
+    cells[i + 3] = alpha;
+    const editBase = this.#editBaseCells.data;
+    editBase[i] = 255;
+    editBase[i + 1] = 255;
+    editBase[i + 2] = 255;
+    editBase[i + 3] = alpha === 0 ? 0 : 255;
+  }
+
+  /**
+   * Put the cells written since the last flush on the canvases.
+   */
+  #flushCells() {
+    const dirty = this.#dirty;
+    if (!dirty) { return; }
+    this.#dirty = null;
+    const { minX, minY, maxX, maxY } = dirty;
+    const width = maxX - minX + 1;
+    const height = maxY - minY + 1;
+    this.#context.putImageData(this.#cells, 0, 0, minX, minY, width, height);
+    this.#editBaseContext.putImageData(this.#editBaseCells, 0, 0, minX, minY, width, height);
   }
 
   #setPixelAll() {
@@ -653,11 +745,11 @@ export default class PgInputPixelEditor extends HTMLElement {
    * Update cached export grid for performance.
    * @param x X
    * @param y Y
+   * @param layers Export layer indexes, pass them when updating many cells
    * @returns true when the cached export color changed
    */
-  #updateExport(x: number, y: number) {
+  #updateExport(x: number, y: number, layers: number[] = this.getExportLayerIndexes()) {
     let color = 0;
-    let layers = this.getExportLayerIndexes();
     for (let i = layers.length - 1; i >= 0; i--) {
       const layer = layers[i];
       if (this.#data[layer][y][x] !== 0) {
@@ -670,161 +762,131 @@ export default class PgInputPixelEditor extends HTMLElement {
     return changed;
   }
 
-  #previousShapePreview: { minX: number, minY: number, maxX: number, maxY: number } | null = null;
+  // Cells covered by the shape preview dots, null when none are shown.
+  #previousShapePreview: PreviewArea | null = null;
 
-  #setPreview(pixels: Pixel[], previousX: number, previousY: number) {
+  /**
+   * Show the shape preview dots.
+   * @param pixels Shape pixels on the canvas (mirrors are added here)
+   */
+  #setPreview(pixels: Pixel[]) {
     pixels = this.#withSymmetry(pixels);
+    const area = this.#getArea(pixels);
+    this.#previousShapePreview = area;
+    if (!area) {
+      this.#releasePreview();
+      return;
+    }
     const totalSize = this.size + this.gridSize;
-    const actualWidth = this.width * totalSize - this.gridSize;
-    const actualHeight = this.height * totalSize - this.gridSize;
-    const { minX, maxX, minY, maxY } = pixels.reduce((previous, current) => {
-      return {
-        minX: Math.min(previous.minX, current.x, previousX),
-        maxX: Math.max(previous.maxX, current.x, previousX),
-        minY: Math.min(previous.minY, current.y, previousY),
-        maxY: Math.max(previous.maxY, current.y, previousY)
-      };
-    }, { minX: this.width, maxX: 0, minY: this.height, maxY: 0 });
-    // Repaint the previous preview's area too: mirrored previews can shrink
-    // away from the pointer, leaving stale dots outside the new bounds.
-    const previous = this.#previousShapePreview;
-    const left = Math.max(0, Math.min(minX, previous?.minX ?? minX));
-    const top = Math.max(0, Math.min(minY, previous?.minY ?? minY));
-    const right = Math.max(maxX, previous?.maxX ?? maxX);
-    const bottom = Math.max(maxY, previous?.maxY ?? maxY);
-    this.#previousShapePreview = { minX, minY, maxX, maxY };
-    const x = left * totalSize;
-    const y = top * totalSize;
-    const width = (right - left + 1) * totalSize;
-    const height = (bottom - top + 1) * totalSize;
-    this.#context.clearRect(x, y, width, height);
-    // base layer to main canvas
-    this.#context.drawImage(
-      this.#baseLayer,
-      x, y, width, height,
-      x, y, width, height
-    );
-    // edit to main canvas
-    this.#context.drawImage(
-      this.#editLayer,
-      x, y, width, height,
-      x, y, width, height
-    );
-    // preview layer
-    this.#previewLayerContext.clearRect(0, 0, actualWidth, actualHeight);
+    const context = this.#getPreviewContext();
+    context.clearRect(0, 0, this.$preview.width, this.$preview.height);
     const center = this.size / 2;
     const outerRadius = Math.max(1, this.size * 0.3);
     const innerRadius = Math.max(0.5, outerRadius - 1);
     pixels.forEach(({ x, y }) => {
-      this.#previewLayerContext.fillStyle = WHITE;
-      this.#previewLayerContext.beginPath();
-      this.#previewLayerContext.arc(x * totalSize + center, y * totalSize + center, outerRadius, 0, 2 * Math.PI);
-      this.#previewLayerContext.closePath();
-      this.#previewLayerContext.fill();
-      this.#previewLayerContext.fillStyle = '#1B79C8';
-      this.#previewLayerContext.beginPath();
-      this.#previewLayerContext.arc(x * totalSize + center, y * totalSize + center, innerRadius, 0, 2 * Math.PI);
-      this.#previewLayerContext.closePath();
-      this.#previewLayerContext.fill();
+      context.fillStyle = WHITE;
+      context.beginPath();
+      context.arc(x * totalSize + center, y * totalSize + center, outerRadius, 0, 2 * Math.PI);
+      context.closePath();
+      context.fill();
+      context.fillStyle = '#1B79C8';
+      context.beginPath();
+      context.arc(x * totalSize + center, y * totalSize + center, innerRadius, 0, 2 * Math.PI);
+      context.closePath();
+      context.fill();
     });
-    // preview layer to main canvas
-    this.#context.drawImage(
-      this.#previewLayer,
-      x, y, width, height,
-      x, y, width, height
-    );
-    // Debug
-    this.dispatchEvent(new CustomEvent('debug', {
-      detail: {
-        x,
-        y,
-        width,
-        height,
-        canvas: this.$canvas,
-        context: this.#context,
-        editLayer: this.#editLayer,
-        noEditLayer: this.#noEditLayer,
-        baseLayer: this.#baseLayer,
-        previewLayer: this.#previewLayer
-      }
-    }));
+    this.#dispatchDebug(area);
   }
 
-  #previousPreviewRect = { x: 0, y: 0, width: 1, height: 1 };
-  #clearStampPreview() {
-    const { x, y, width, height } = this.#previousPreviewRect;
-    this.#context.clearRect(x, y, width, height);
-    // base layer to main canvas
-    this.#context.drawImage(
-      this.#baseLayer,
-      x, y, width, height,
-      x, y, width, height
-    );
-    // edit to main canvas
-    this.#context.drawImage(
-      this.#noEditLayer,
-      x, y, width, height,
-      x, y, width, height
-    );
+  /**
+   * Remove the shape preview dots, if any.
+   */
+  #clearShapePreview() {
+    if (!this.#previousShapePreview) { return; }
+    this.#previousShapePreview = null;
+    this.#releasePreview();
   }
 
-  #setStampPreview(pixels: Pixel[], centerX: number, centerY: number, previousX: number, previousY: number) {
+  /**
+   * Cells spanned by pixels, null for none.
+   */
+  #getArea(pixels: Pixel[]): PreviewArea | null {
+    let area: PreviewArea | null = null;
+    for (const { x, y } of pixels) {
+      area = area
+        ? {
+          minX: Math.min(area.minX, x),
+          maxX: Math.max(area.maxX, x),
+          minY: Math.min(area.minY, y),
+          maxY: Math.max(area.maxY, y),
+        }
+        : { minX: x, maxX: x, minY: y, maxY: y };
+    }
+    return area;
+  }
+
+  /**
+   * The preview canvas, sized to the editor at the current zoom. Only
+   * sized while a preview is shown, so idle editors hold no full size
+   * canvas.
+   */
+  #getPreviewContext() {
     const totalSize = this.size + this.gridSize;
-    const { minX, maxX, minY, maxY } = pixels.reduce((previous, current) => {
-      return {
-        minX: Math.min(previous.minX, current.x, previousX),
-        maxX: Math.max(previous.maxX, current.x, previousX),
-        minY: Math.min(previous.minY, current.y, previousY),
-        maxY: Math.max(previous.maxY, current.y, previousY)
-      };
-    }, { minX: this.width, maxX: 0, minY: this.height, maxY: 0 });
-    const offsetX = previousX - centerX;
-    const offsetY = previousY - centerY;
-    const x = offsetX < 0 ? (minX + offsetX) * totalSize : minX * totalSize;
-    const y = offsetY < 0 ? (minY + offsetY) * totalSize : minY * totalSize;
-    const width = (maxX - minX + 1 + Math.abs(offsetX)) * totalSize;
-    const height = (maxY - minY + 1 + Math.abs(offsetY)) * totalSize;
-    this.#context.clearRect(x, y, width, height);
-    // base layer to main canvas
-    this.#context.drawImage(
-      this.#baseLayer,
-      x, y, width, height,
-      x, y, width, height
-    );
-    // edit to main canvas
-    this.#context.drawImage(
-      this.#editLayer,
-      x, y, width, height,
-      x, y, width, height
-    );
-    // preview layer
-    this.#previewLayerContext.clearRect(x, y, width, height);
-    pixels.forEach(({ x, y }) => {
-      this.#previewLayerContext.fillStyle = '#1B79C8';
-      this.#previewLayerContext.fillRect(x * totalSize + 2, y * totalSize + 2, this.size - 4, this.size - 4);
-    });
-    this.#context.drawImage(
-      this.#previewLayer,
-      x, y, width, height,
-      x, y, width, height
-    );
-    // Store to clear
-    this.#previousPreviewRect = { x, y, width, height };
-    // Debug
+    const width = Math.max(0, this.width * totalSize - this.gridSize);
+    const height = Math.max(0, this.height * totalSize - this.gridSize);
+    if (this.$preview.width !== width || this.$preview.height !== height) {
+      this.$preview.width = width;
+      this.$preview.height = height;
+    }
+    return this.#previewContext;
+  }
+
+  /**
+   * Clear the preview canvas and free its memory.
+   */
+  #releasePreview() {
+    if (this.$preview.width !== 0 || this.$preview.height !== 0) {
+      this.$preview.width = 0;
+      this.$preview.height = 0;
+    }
+  }
+
+  #dispatchDebug({ minX, minY, maxX, maxY }: PreviewArea) {
+    const totalSize = this.size + this.gridSize;
     this.dispatchEvent(new CustomEvent('debug', {
       detail: {
-        x,
-        y,
-        width,
-        height,
+        x: minX * totalSize,
+        y: minY * totalSize,
+        width: (maxX - minX + 1) * totalSize,
+        height: (maxY - minY + 1) * totalSize,
         canvas: this.$canvas,
         context: this.#context,
-        editLayer: this.#editLayer,
-        noEditLayer: this.#noEditLayer,
-        baseLayer: this.#baseLayer,
-        previewLayer: this.#previewLayer
+        editBase: this.$editBase,
+        previewLayer: this.$preview,
       }
     }));
+  }
+
+  #clearStampPreview() {
+    // Coming back to the same cell draws it again.
+    this.#moveX = -1;
+    this.#moveY = -1;
+    if (!this.#previousShapePreview) {
+      this.#releasePreview();
+    }
+  }
+
+  #setStampPreview(pixels: Pixel[]) {
+    const area = this.#getArea(pixels);
+    if (!area) { return; }
+    const totalSize = this.size + this.gridSize;
+    const context = this.#getPreviewContext();
+    context.clearRect(0, 0, this.$preview.width, this.$preview.height);
+    context.fillStyle = '#1B79C8';
+    pixels.forEach(({ x, y }) => {
+      context.fillRect(x * totalSize + 2, y * totalSize + 2, this.size - 4, this.size - 4);
+    });
+    this.#dispatchDebug(area);
   }
 
   async copyPngToClipboard(blob, data) {
@@ -955,8 +1017,17 @@ export default class PgInputPixelEditor extends HTMLElement {
 
   #handlePointerMoveCache;
   #handlePointerUpCache;
+  // Pointer drawing the current stroke; others (ex: a second finger) are ignored.
+  #pointerId = -1;
+  // Decided on pointerdown: `buttons` no longer has the eraser on pointerup.
+  #isErasing = false;
 
-  handlePointerDown(event: MouseEvent) {
+  handlePointerDown(event: PointerEvent) {
+    // A stroke that never got its pointerup (ex: missed outside the window)
+    // is dropped, otherwise its document listeners would leak.
+    if (this.#isPressed) {
+      this.#cancelPointer();
+    }
     // Grid editing never draws; clicking the canvas deselects a line.
     if (this.#gridEditing) {
       if (this.#gridSelected) {
@@ -1000,6 +1071,8 @@ export default class PgInputPixelEditor extends HTMLElement {
     if (newX >= this.width) { newX = this.width - 1; }
     if (newY >= this.height) { newY = this.height - 1; }
     this.#isPressed = true;
+    this.#pointerId = event.pointerId;
+    this.#isErasing = this.#inputMode === InputMode.Erase || event.buttons === 32;
     this.#startColor = this.#data[this.#layer[0]][newY][newX];
     this.#startX = newX;
     this.#startY = newY;
@@ -1025,7 +1098,7 @@ export default class PgInputPixelEditor extends HTMLElement {
       };
     }
     // Is Eraser (either the dedicated Erase tool, or a stylus's physical eraser tip)
-    const color = this.#inputMode === InputMode.Erase || event.buttons === 32 ? 0 : this.#color;
+    const color = this.#isErasing ? 0 : this.#color;
     switch (this.#inputMode) {
       case InputMode.Cursor:
         const currentColor = this.getColorAt(newX, newY);
@@ -1064,6 +1137,8 @@ export default class PgInputPixelEditor extends HTMLElement {
     // pointer outside
     this.#handlePointerUpCache = this.handlePointerUp.bind(this);
     document.addEventListener('pointerup', this.#handlePointerUpCache);
+    // Interrupted by the browser or OS (ex: a system gesture)
+    document.addEventListener('pointercancel', this.#handlePointerCancel);
   }
 
   #pointerOutside = false;
@@ -1071,26 +1146,52 @@ export default class PgInputPixelEditor extends HTMLElement {
   cleanupPointerGlobal() {
     document.removeEventListener('pointermove', this.#handlePointerMoveCache);
     document.removeEventListener('pointerup', this.#handlePointerUpCache);
+    document.removeEventListener('pointercancel', this.#handlePointerCancel);
   }
 
-  handlePointerUp(event: MouseEvent) {
-    const rect = this.$canvas.getBoundingClientRect();
-    const totalSize = this.size + this.gridSize;
-    let newX = Math.floor((event.clientX - rect.left) / totalSize);
-    let newY = Math.floor((event.clientY - rect.top) / totalSize);
-    if (newX >= this.width) { newX = this.width - 1; }
-    if (newY >= this.height) { newY = this.height - 1; }
-    if (newX < 0) { newX = 0; }
-    if (newY < 0) { newY = 0; }
-    //if (this.#startX === -1 && this.#startY === -1) {
-    //  return;
-    //}
+  #handlePointerCancel = (event: PointerEvent) => {
+    if (event.pointerId !== this.#pointerId) { return; }
+    this.#cancelPointer();
+  };
+
+  /**
+   * End the stroke without committing it: shapes and selections are
+   * dropped and dragged pixels go back. Pixels already painted stay.
+   */
+  #cancelPointer() {
+    const move = this.#move;
+    this.#move = null;
+    if (move?.active) {
+      this.#applyRegion(move.source, translateMap(0, 0));
+    }
+    if (this.#inputMode === InputMode.SelectRectangle
+      || this.#inputMode === InputMode.SelectEllipse
+      || this.#inputMode === InputMode.SelectLasso) {
+      this.#clearSelectionPreview();
+    }
+    this.#endPointer();
+  }
+
+  handlePointerUp(event: PointerEvent) {
+    if (!this.#isPressed || event.pointerId !== this.#pointerId) { return; }
+    const [rawX, rawY] = this.#getCell(event, false);
+    // Shapes and drag selections use the unclamped cell, like their pointer
+    // move preview, so releasing past the edge keeps the previewed shape
+    // instead of squashing it against the canvas edge. Click actions need a
+    // cell on the canvas.
+    const isUnclamped = this.#inputMode === InputMode.Line
+      || this.#inputMode === InputMode.Rectangle
+      || this.#inputMode === InputMode.RectangleOutline
+      || this.#inputMode === InputMode.Ellipse
+      || this.#inputMode === InputMode.EllipseOutline
+      || this.#inputMode === InputMode.SelectRectangle
+      || this.#inputMode === InputMode.SelectEllipse;
+    const [newX, newY] = isUnclamped ? [rawX, rawY] : this.#getCell(event);
     // Selected pixels were dragged. Uses the unclamped cell, like pointer
     // moves, so releasing past the edge drops what left the canvas.
     const move = this.#move;
     this.#move = null;
     if (move) {
-      const [rawX, rawY] = this.#getCell(event, false);
       if (move.active || rawX !== move.startX || rawY !== move.startY) {
         this.#applyRegion(move.source, translateMap(rawX - move.startX, rawY - move.startY));
         this.#endPointer();
@@ -1101,7 +1202,9 @@ export default class PgInputPixelEditor extends HTMLElement {
       || this.#inputMode === InputMode.SelectEllipse
       || this.#inputMode === InputMode.SelectLasso;
     // Is Eraser (either the dedicated Erase tool, or a stylus's physical eraser tip)
-    const activeColor = this.#inputMode === InputMode.Erase || event.buttons === 32 ? 0 : this.#color;
+    const activeColor = this.#isErasing ? 0 : this.#color;
+    // Shapes are only computed where they land on the canvas.
+    const bounds = this.#getBounds();
     // Select tools moving less than 3px act as a click to deselect,
     // shift keeps the current selection
     if (isDragSelect
@@ -1124,7 +1227,7 @@ export default class PgInputPixelEditor extends HTMLElement {
           });
           this.$selectionPathPreview.classList.toggle('hide', true);
           this.$selectionPath.classList.toggle('hide', false);
-          this.$selectionPath.setAttribute('d', bitmaskToPath(this.#selection, { scale: this.size })[0]);
+          this.$selectionPath.setAttribute('d', this.#selectionPathData(this.#selection));
           break;
         case InputMode.Pixel:
           // Same as current color
@@ -1148,59 +1251,43 @@ export default class PgInputPixelEditor extends HTMLElement {
           if (!event.shiftKey) {
             this.clearSelection();
           }
-          getRectanglePixels(this.#startX, this.#startY, newX, newY).forEach(({ x, y }) => {
+          getRectanglePixels(this.#startX, this.#startY, newX, newY, bounds).forEach(({ x, y }) => {
             this.#setSelectionPixel(x, y);
           });
           this.$selectionPathPreview.classList.toggle('hide', true);
           this.$selectionPath.classList.toggle('hide', false);
-          this.$selectionPath.setAttribute('d', bitmaskToPath(this.#selection, { scale: this.size })[0]);
+          this.$selectionPath.setAttribute('d', this.#selectionPathData(this.#selection));
           break;
         case InputMode.SelectEllipse:
           this.#clearSelectionPreview();
           if (!event.shiftKey) {
             this.clearSelection();
           }
-          getEllipsePixels(this.#startX, this.#startY, newX, newY).forEach(({ x, y }) => {
+          getEllipsePixels(this.#startX, this.#startY, newX, newY, bounds).forEach(({ x, y }) => {
             this.#setSelectionPixel(x, y);
           });
           this.$selectionPathPreview.classList.toggle('hide', true);
           this.$selectionPath.classList.toggle('hide', false);
-          this.$selectionPath.setAttribute('d', bitmaskToPath(this.#selection, { scale: this.size })[0]);
+          this.$selectionPath.setAttribute('d', this.#selectionPathData(this.#selection));
           break;
         case InputMode.SelectLasso:
           this.#clearSelectionPreview();
           if (!event.shiftKey) {
             this.clearSelection();
           }
-          getLassoPixels(this.#lassoPath).forEach(({ x, y }) => {
+          getLassoPixels(this.#lassoPath, bounds).forEach(({ x, y }) => {
             this.#setSelectionPixel(x, y);
           });
           this.$selectionPathPreview.classList.toggle('hide', true);
           this.$selectionPath.classList.toggle('hide', false);
-          this.$selectionPath.setAttribute('d', bitmaskToPath(this.#selection, { scale: this.size })[0]);
+          this.$selectionPath.setAttribute('d', this.#selectionPathData(this.#selection));
           break;
         case InputMode.Line:
-          getLinePixels(this.#startX, this.#startY, newX, newY).forEach(({ x, y }) => {
-            this.#paint(x, y, activeColor);
-          });
-          break;
         case InputMode.Rectangle:
-          getRectanglePixels(this.#startX, this.#startY, newX, newY).forEach(({ x, y }) => {
-            this.#paint(x, y, activeColor);
-          });
-          break;
         case InputMode.RectangleOutline:
-          getRectangleOutlinePixels(this.#startX, this.#startY, newX, newY).forEach(({ x, y }) => {
-            this.#paint(x, y, activeColor);
-          });
-          break;
         case InputMode.Ellipse:
-          getEllipsePixels(this.#startX, this.#startY, newX, newY).forEach(({ x, y }) => {
-            this.#paint(x, y, activeColor);
-          });
-          break;
         case InputMode.EllipseOutline:
-          getEllipseOutlinePixels(this.#startX, this.#startY, newX, newY).forEach(({ x, y }) => {
+          this.#getShapePixels(this.#startX, this.#startY, newX, newY).forEach(({ x, y }) => {
             this.#paint(x, y, activeColor);
           });
           break;
@@ -1209,23 +1296,68 @@ export default class PgInputPixelEditor extends HTMLElement {
     this.#endPointer();
   }
 
+  /**
+   * Canvas area for the shape utils. Shapes dragged past the edge are only
+   * computed where they land on the canvas, so far drags stay cheap.
+   */
+  #getBounds(): Bounds {
+    return { width: this.width, height: this.height };
+  }
+
+  /**
+   * Pixels of the Line / Rectangle / Ellipse tools between two cells, only
+   * those on the canvas. Shared by the preview and the final paint so they
+   * always match.
+   */
+  #getShapePixels(x0: number, y0: number, x1: number, y1: number): Pixel[] {
+    const bounds = this.#getBounds();
+    switch (this.#inputMode) {
+      case InputMode.Line:
+        return clipPixels(getLinePixels(x0, y0, x1, y1), bounds);
+      case InputMode.Rectangle:
+        return getRectanglePixels(x0, y0, x1, y1, bounds);
+      case InputMode.RectangleOutline:
+        return clipPixels(getRectangleOutlinePixels(x0, y0, x1, y1), bounds);
+      case InputMode.Ellipse:
+        return getEllipsePixels(x0, y0, x1, y1, bounds);
+      case InputMode.EllipseOutline:
+        return getEllipseOutlinePixels(x0, y0, x1, y1, bounds);
+    }
+    return [];
+  }
+
   #endPointer() {
     this.#x = -1;
     this.#y = -1;
+    this.#pointerId = -1;
     this.#isPressed = false;
     this.cleanupPointerGlobal();
+    // A preview not covered by the painted shape (ex: released on the start
+    // cell after dragging away) would otherwise stay on screen.
+    this.#clearShapePreview();
     if (this.#pointerOutside) {
-      this.#isEditing = false;
-      // base layer to main canvas
-      this.#context.drawImage(this.#baseLayer, 0, 0);
-      // editing layer to main canvas
-      this.#context.drawImage(this.#isEditing ? this.#editLayer : this.#noEditLayer, 0, 0);
+      this.#setEditing(false);
     }
+  }
+
+  /**
+   * Hovered (editing) look: painted pixels get a white edge. Only toggles
+   * styles, see `.active` in the css.
+   */
+  #setEditing(editing: boolean) {
+    this.#isEditing = editing;
+    this.$wrapper.classList.toggle('active', editing);
   }
 
   handlePointerMove(event: PointerEvent) {
     const canvas = this.$canvas;
     if (this.#isPressed) {
+      if (event.pointerId !== this.#pointerId) { return; }
+      // Released without a pointerup reaching us (ex: outside the window).
+      if (event.buttons === 0) {
+        this.#cancelPointer();
+        return;
+      }
       this.#isAlt = event.altKey;
       this.#isCtrl = event.ctrlKey;
       this.#isShift = event.shiftKey;
@@ -1280,10 +1412,10 @@ export default class PgInputPixelEditor extends HTMLElement {
       }
       switch (this.#inputMode) {
         case InputMode.SelectRectangle:
-          this.#setSelectionPreview(getRectanglePixels(startX, startY, lastX, lastY));
+          this.#setSelectionPreview(getRectanglePixels(startX, startY, lastX, lastY, this.#getBounds()));
           break;
         case InputMode.SelectEllipse:
-          this.#setSelectionPreview(getEllipsePixels(startX, startY, lastX, lastY));
+          this.#setSelectionPreview(getEllipsePixels(startX, startY, lastX, lastY, this.#getBounds()));
           break;
         case InputMode.SelectLasso: {
           const [sx, sy] = this.#lassoPath[0];
@@ -1318,19 +1450,11 @@ export default class PgInputPixelEditor extends HTMLElement {
           }
           break;
         case InputMode.Line:
-          this.#setPreview(getLinePixels(startX, startY, lastX, lastY), x, y);
-          break;
         case InputMode.Rectangle:
-          this.#setPreview(getRectanglePixels(startX, startY, lastX, lastY), x, y);
-          break;
         case InputMode.RectangleOutline:
-          this.#setPreview(getRectangleOutlinePixels(startX, startY, lastX, lastY), x, y);
-          break;
         case InputMode.Ellipse:
-          this.#setPreview(getEllipsePixels(startX, startY, lastX, lastY), x, y);
-          break;
         case InputMode.EllipseOutline:
-          this.#setPreview(getEllipseOutlinePixels(startX, startY, lastX, lastY), x, y);
+          this.#setPreview(this.#getShapePixels(startX, startY, lastX, lastY));
           break;
       }
     }
@@ -1340,20 +1464,24 @@ export default class PgInputPixelEditor extends HTMLElement {
     // Nothing is drawn while grid editing, so hovering changes nothing.
     if (this.#gridEditing) { return; }
     if (!this.#isPressed && !this.#isEditing) {
-      this.#isEditing = true;
-      // base layer to main canvas
-      this.#context.drawImage(this.#baseLayer, 0, 0);
-      // editing layer to main canvas
-      this.#context.drawImage(this.#isEditing ? this.#editLayer : this.#noEditLayer, 0, 0);
-      // track pointer movement
-      if (this.#inputMode === InputMode.Stamp) {
-        this.#handlePointerMovePreviewCache = this.handlePointerMovePreview.bind(this);
-        this.$canvas.addEventListener('pointermove', this.#handlePointerMovePreviewCache);
-        this.#handlePointerLeavePreviewCache = this.handlePointerLeavePreview.bind(this);
-        this.$canvas.addEventListener('pointerleave', this.#handlePointerLeavePreviewCache);
-      }
+      this.#setEditing(true);
+    }
+    // Track pointer movement, also when back from dragging outside (leaving
+    // removed the tracking).
+    if (this.#inputMode === InputMode.Stamp) {
+      this.#attachStampPreview();
     }
     this.#pointerOutside = false;
+  }
+
+  #attachStampPreview() {
+    // Never twice, each bind is a new listener.
+    this.$canvas.removeEventListener('pointermove', this.#handlePointerMovePreviewCache);
+    this.$canvas.removeEventListener('pointerleave', this.#handlePointerLeavePreviewCache);
+    this.#handlePointerMovePreviewCache = this.handlePointerMovePreview.bind(this);
+    this.$canvas.addEventListener('pointermove', this.#handlePointerMovePreviewCache);
+    this.#handlePointerLeavePreviewCache = this.handlePointerLeavePreview.bind(this);
+    this.$canvas.addEventListener('pointerleave', this.#handlePointerLeavePreviewCache);
   }
 
   #moveX = -1;
@@ -1366,13 +1494,7 @@ export default class PgInputPixelEditor extends HTMLElement {
     let newY = Math.floor((event.clientY - rect.top) / totalSize);
     if (newX === this.#moveX && newY === this.#moveY) { return; }
     if (newX < 0 || newY < 0) { return; }
-    this.#setStampPreview(
-      this.#inputStamp.map(arr => ({ x: arr[0] + newX, y: arr[1] + newY })),
-      newX,
-      newY,
-      this.#moveX === -1 ? newX : this.#moveX,
-      this.#moveY === -1 ? newY : this.#moveY,
-    );
+    this.#setStampPreview(this.#inputStamp.map(arr => ({ x: arr[0] + newX, y: arr[1] + newY })));
     this.#moveX = newX;
     this.#moveY = newY;
   }
@@ -1387,23 +1509,12 @@ export default class PgInputPixelEditor extends HTMLElement {
   handlePointerLeave(event: MouseEvent) {
     if (this.#gridEditing) { return; }
     if (!this.#isPressed) {
-      this.#isEditing = false;
-      // base layer to main canvas
-      this.#context.drawImage(this.#baseLayer, 0, 0);
-      // editing layer to main canvas
-      this.#context.drawImage(this.#isEditing ? this.#editLayer : this.#noEditLayer, 0, 0);
+      this.#setEditing(false);
       // remove preview tracking
       this.$canvas.removeEventListener('pointermove', this.#handlePointerMovePreviewCache);
     } else if (this.#isEditing) {
       this.#pointerOutside = true;
     }
-  }
-
-  #updateGrid() {
-    // base layer to main canvas
-    this.#context.drawImage(this.#baseLayer, 0, 0);
-    // editing layer to main canvas
-    this.#context.drawImage(this.#noEditLayer, 0, 0);
   }
 
   mergeColor(fromIndex: number, toIndex: number) {
@@ -1420,7 +1531,10 @@ export default class PgInputPixelEditor extends HTMLElement {
     this.#export = fillGrid(this.width, this.height);
     this.#selectionPreview = fillGrid(this.width, this.height);
     this.#selection = fillGrid(this.width, this.height);
-    this.#updateGrid();
+    this.#selectionPixels.clear();
+    this.$selectionPath.classList.toggle('hide', true);
+    // Repaint from the cleared data (the old pixels used to stay on screen).
+    this.#redraw();
   }
 
   reset() {
@@ -1511,7 +1625,7 @@ export default class PgInputPixelEditor extends HTMLElement {
     const empty = this.#selectionPixels.size === 0;
     this.$selectionPath.classList.toggle('hide', empty);
     if (!empty) {
-      this.$selectionPath.setAttribute('d', bitmaskToPath(this.#selection, { scale: this.size })[0]);
+      this.$selectionPath.setAttribute('d', this.#selectionPathData(this.#selection));
     }
   }
 
@@ -1549,13 +1663,36 @@ export default class PgInputPixelEditor extends HTMLElement {
     this.#setPixelAll();
   }
 
+  /**
+   * Show the grid and shape guides (ex: circle and square keylines for
+   * 22x22) under the pixels.
+   */
   applyGuides() {
-    const guides = getGuides(this.width, this.height, this.size, this.gridSize);
-    this.#baseLayerContext.drawImage(guides, 0, 0);
+    if (!this.#guidesCanvas) {
+      const canvas = document.createElement('canvas');
+      canvas.setAttribute('part', 'guides');
+      // Under the pixels, above the checkerboard.
+      this.$wrapper.insertBefore(canvas, this.$editBase);
+      this.#guidesCanvas = canvas;
+    }
+    this.#drawGuides();
   }
 
   clearGuides() {
+    this.#guidesCanvas?.remove();
+    this.#guidesCanvas = null;
+  }
 
+  /**
+   * Draw the guides at the current size, if applied.
+   */
+  #drawGuides() {
+    const canvas = this.#guidesCanvas;
+    if (!canvas) { return; }
+    const guides = getGuides(this.width, this.height, this.size, this.gridSize) as HTMLCanvasElement;
+    canvas.width = guides.width;
+    canvas.height = guides.height;
+    canvas.getContext('2d')?.drawImage(guides, 0, 0);
   }
 
   undo() {
@@ -1620,8 +1757,10 @@ export default class PgInputPixelEditor extends HTMLElement {
   }
 
   #updateSymmetryGuide() {
-    const width = this.width * this.size;
-    const height = this.height * this.size;
+    // Visible area, without the trailing grid line.
+    const total = this.size + this.gridSize;
+    const width = this.width * total - this.gridSize;
+    const height = this.height * total - this.gridSize;
     const parts: string[] = [];
     if (this.#symmetry === 'horizontal' || this.#symmetry === 'both') {
       parts.push(`M${width / 2},0V${height}`);
@@ -1846,8 +1985,7 @@ export default class PgInputPixelEditor extends HTMLElement {
       element.classList.toggle('selected', this.#isGridSelected({ type: 'guide', index }));
       element.classList.toggle('removing', dragging && drag.removing);
       element.dataset.index = `${index}`;
-      const pixel = gridLineToPixel(Math.max(0, Math.min(max, position)), this.size, this.gridSize);
-      element.style[horizontal ? 'top' : 'left'] = `${pixel}px`;
+      element.style[horizontal ? 'top' : 'left'] = gridLineToCss(Math.max(0, Math.min(max, position)));
       children.push(element);
     });
     const side = this.#namedLineSide === 'auto' ? this.#autoLineSide : this.#namedLineSide;
@@ -1857,7 +1995,7 @@ export default class PgInputPixelEditor extends HTMLElement {
       element.className = `line ${side}`;
       element.classList.toggle('selected', this.#isGridSelected({ type: 'line', name: line.name }));
       element.dataset.name = line.name;
-      element.style.top = `${gridLineToPixel(line.value, this.size, this.gridSize)}px`;
+      element.style.top = gridLineToCss(line.value);
       if (line.color) {
         element.style.setProperty('--pg-line-color', line.color);
       }

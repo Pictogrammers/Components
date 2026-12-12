@@ -410,14 +410,16 @@ export default class XPgInputPixelEditorBasic extends HTMLElement {
   }
 
   handleDebug(e: CustomEvent) {
-    const { x, y, width, height, context, baseLayer, editLayer, noEditLayer, previewLayer } = e.detail;
-    this.$debug.appendChild(baseLayer);
-    this.$debug.appendChild(editLayer);
-    this.$debug.appendChild(noEditLayer);
-    this.$debug.appendChild(previewLayer);
-    //context.strokeStyle = 'rgba(255, 0, 0, 0.3)';
-    //context.lineWidth = 1;
-    //context.strokeRect(x, y, width, height);
+    const { canvas, editBase, previewLayer } = e.detail;
+    // The canvases are the editor's own: show copies, never move them.
+    const snapshots = [canvas, editBase, previewLayer].map((source: HTMLCanvasElement) => {
+      const copy = document.createElement('canvas');
+      copy.width = source.width;
+      copy.height = source.height;
+      copy.getContext('2d')?.drawImage(source, 0, 0);
+      return copy;
+    });
+    this.$debug.replaceChildren(...snapshots);
   }
 
   handleSelectLayer(e: CustomEvent) {
@@ -462,4 +464,4 @@ export default class XPgInputPixelEditorBasic extends HTMLElement {
   handleTransparentChange(e) {
     this.$input.transparent = e.target.checked;
   }
-}
+}

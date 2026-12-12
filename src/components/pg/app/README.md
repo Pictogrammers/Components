@@ -10,6 +10,8 @@ import '@pictogrammers/components/pg/app';
 <pg-app></pg-app>
 ```
 
+The `home` slot opens over `main` as a popover (the top layer), so it always renders on top. Clicking outside of it or pressing Escape closes it.
+
 ## Methods
 
 | Method       | Description |

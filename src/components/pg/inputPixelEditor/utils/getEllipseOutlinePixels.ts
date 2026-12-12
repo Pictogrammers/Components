@@ -1,6 +1,8 @@
+import { Bounds, clipPixels } from './constants';
+import { clipRange } from './getEllipsePixels';
+
 function circle(x0: number, y0: number, x1: number, y1: number) {
   let r = Math.abs(x0 - x1) / 2;
-  console.log('circle', r);
   const xm = Math.min(x0, x1) + r;
   const ym = Math.min(y0, y1) + r;
   let x = -r, y = 0, err = 2 - 2 * r;         /* bottom left to top right */
@@ -48,15 +50,18 @@ function isFilled(x: number, y: number, width: number, height: number): boolean 
   return thinfilled(x, y, (bounds.maxX / 2), bounds.maxX / bounds.maxY);
 }
 
-function betterCircle(x0: number, y0: number, x1: number, y1: number) {
+function betterCircle(x0: number, y0: number, x1: number, y1: number, bounds?: Bounds) {
   const width = Math.abs(x0 - x1);
   const height = Math.abs(y0 - y1);
   const minX = Math.min(x0, x1);
   const minY = Math.min(y0, y1);
 
   const pixels: { x: number, y: number }[] = [];
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
+  // Only the part of the bounding box inside bounds
+  const [startX, endX] = clipRange(minX, width, bounds?.width);
+  const [startY, endY] = clipRange(minY, height, bounds?.height);
+  for (let y = startY; y < endY; y++) {
+    for (let x = startX; x < endX; x++) {
       if (isFilled(x, y, width, height)) {
         pixels.push({ x: x + minX, y: y + minY });
       }
@@ -96,10 +101,14 @@ function ellipse(x0: number, y0: number, x1: number, y1: number) {
   return pixels;
 }
 
-export default function getEllipseOutlinePixels(x0: number, y0: number, x1: number, y1: number) {
+/**
+ * Ellipse outline inside the box between two corners.
+ * @param bounds Only return pixels inside, see Bounds
+ */
+export default function getEllipseOutlinePixels(x0: number, y0: number, x1: number, y1: number, bounds?: Bounds) {
   if (Math.abs(x0 - x1) === Math.abs(y0 - y1) && Math.abs(x0 - x1)) {
-    console.log('circle', Math.abs(x0 - x1), Math.abs(y0 - y1))
-    return betterCircle(x0, y0, x1 + 1, y1 + 1);
+    return betterCircle(x0, y0, x1 + 1, y1 + 1, bounds);
   }
-  return ellipse(x0, y0, x1, y1);
+  // Follows the outline only, cheap to clip afterwards.
+  return clipPixels(ellipse(x0, y0, x1, y1), bounds);
 }

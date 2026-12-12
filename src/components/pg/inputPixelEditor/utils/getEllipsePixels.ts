@@ -1,3 +1,5 @@
+import { Bounds, clipPixels } from './constants';
+
 export function distance(x: number, y: number, ratio: number): number {
 	return Math.sqrt((Math.pow(y * ratio, 2)) + Math.pow(x, 2));
 }
@@ -30,7 +32,7 @@ function isFilled(x: number, y: number, width: number, height: number): boolean 
 }
 
 
-function betterCircle(x0: number, y0: number, x1: number, y1: number) {
+function betterCircle(x0: number, y0: number, x1: number, y1: number, bounds?: Bounds) {
   const width = Math.abs(x0 - x1);
   const height = Math.abs(y0 - y1);
   const minX = Math.min(x0, x1);
@@ -38,9 +40,11 @@ function betterCircle(x0: number, y0: number, x1: number, y1: number) {
 
   const pixels: { x: number, y: number }[] = [];
 
-  // Loop through bounding box
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
+  // Loop through bounding box, only the part inside bounds
+  const [startX, endX] = clipRange(minX, width, bounds?.width);
+  const [startY, endY] = clipRange(minY, height, bounds?.height);
+  for (let y = startY; y < endY; y++) {
+    for (let x = startX; x < endX; x++) {
       // Center coordinates relative to ellipse
       const cx = -.5 * (width - 2 * (x + 0.5));
       const cy = -.5 * (height - 2 * (y + 0.5));
@@ -56,7 +60,7 @@ function betterCircle(x0: number, y0: number, x1: number, y1: number) {
 }
 
 
-function ellipse(x0: number, y0: number, x1: number, y1: number) {
+function ellipse(x0: number, y0: number, x1: number, y1: number, bounds?: Bounds) {
   const pixels: { x: number, y: number }[] = [];
 
   let a = Math.abs(x1 - x0),
@@ -119,22 +123,39 @@ function ellipse(x0: number, y0: number, x1: number, y1: number) {
     }
   }
 
-  const filledPixels: { x: number; y: number }[] = [...pixels];
-  for (const y in rows) {
-    const { minX, maxX } = rows[y];
+  const filledPixels: { x: number; y: number }[] = clipPixels(pixels, bounds);
+  for (const key in rows) {
+    const y = parseInt(key);
+    if (bounds && (y < 0 || y >= bounds.height)) { continue; }
+    let { minX, maxX } = rows[key];
+    if (bounds) {
+      minX = Math.max(minX, 0);
+      maxX = Math.min(maxX, bounds.width - 1);
+    }
     for (let x = minX; x <= maxX; x++) {
-      filledPixels.push({ x, y: parseInt(y) });
+      filledPixels.push({ x, y });
     }
   }
 
   return filledPixels;
 }
 
+/**
+ * Loop range [start, end) of offsets from `min` over `size` cells that
+ * land inside 0 to limit - 1. The whole range without a limit.
+ */
+export function clipRange(min: number, size: number, limit?: number): [number, number] {
+  if (limit === undefined) { return [0, size]; }
+  return [Math.max(0, -min), Math.min(size, limit - min)];
+}
 
-export default function getEllipsePixels(x0: number, y0: number, x1: number, y1: number) {
+/**
+ * Filled ellipse inside the box between two corners.
+ * @param bounds Only return pixels inside, see Bounds
+ */
+export default function getEllipsePixels(x0: number, y0: number, x1: number, y1: number, bounds?: Bounds) {
   if (Math.abs(x0 - x1) === Math.abs(y0 - y1) && Math.abs(x0 - x1)) {
-    console.log('circle', Math.abs(x0 - x1), Math.abs(y0 - y1))
-    return betterCircle(x0, y0, x1 + 1, y1 + 1);
+    return betterCircle(x0, y0, x1 + 1, y1 + 1, bounds);
   }
-  return ellipse(x0, y0, x1, y1);
+  return ellipse(x0, y0, x1, y1, bounds);
 }

@@ -20,8 +20,8 @@ import PgInputPixelEditor, {
 | ------------- | -------- | ----------- |
 | `width`       |          | Pixel width. Default `10` |
 | `height`      |          | Pixel height. Default `10` |
-| `size`        |          | Pixel size, minimum value `4`. Default `10` |
-| `gridSize`    |          | Grid spacing between cells. Default `1` (changing after init does not currently re-render) |
+| `size`        |          | Pixel size, minimum value `4`. Default `10`. Changing it (zoom) only restyles, nothing is repainted. |
+| `gridSize`    |          | Grid spacing between cells. Default `1` |
 | `transparent` |          | Show checkerboard background. Default `false` |
 | `placeholder` |          | Placeholder text (not yet implemented) |
 
@@ -35,7 +35,7 @@ import PgInputPixelEditor, {
 | `guideschange` |         | `{ detail: { guides } }` — a guide was added, moved or removed in grid editing |
 | `namedlinechange` |      | `{ detail: { name, value, lines } }` — a named line was moved in grid editing |
 | `grideditingchange` |    | `{ detail: { editing } }` — Escape ended grid editing (not fired by `setGridEditing()`) |
-| `debug`       |          | `{ detail: { x, y, width, height, canvas, context, baseLayer, editLayer, noEditLayer, previewLayer } }` — internal layers for debugging previews |
+| `debug`       |          | `{ detail: { x, y, width, height, canvas, context, editBase, previewLayer } }` — the editor's own canvases for debugging previews, copy them rather than moving them |
 | `reference`   |          | `{ detail: { id, callback } }` (not yet implemented) |
 
 ```typescript
@@ -126,8 +126,8 @@ See usage for each method below.
 | `invert()` | -  | Invert active layer (2-color only). |
 | `outline(include?)` | -  | Draw outline around active layer with selected color. |
 | `glow(include?)` | -  | Draw glow (outer outline) with selected color. |
-| `applyGuides()` | -  | Draw guide lines onto the base layer. |
-| `clearGuides()` | -  | Clear guide lines (not yet implemented). |
+| `applyGuides()` | -  | Show guide lines under the pixels. |
+| `clearGuides()` | -  | Remove the guide lines. |
 | `drawGrid(grid, layer?)` | -  | Draw a full 2d color-index grid onto a layer. |
 | `drawPixel(x, y, color, layer?)` | -  | Draw a single pixel. |
 | `hasSelection()` | -  | Returns true when pixels are selected. |
