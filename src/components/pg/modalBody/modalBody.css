@@ -1,5 +1,8 @@
 :host {
   display: block;
+  /* The body is the modal's scroll container; header and footer stay fixed */
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 [part="body"] {
   padding: var(--pg-modal-body-padding, 0.5rem 1rem);

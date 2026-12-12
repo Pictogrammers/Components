@@ -41,6 +41,8 @@ const result = await MyModal.open({});
 
 Use `pg-modal-header`, `pg-modal-body`, and `pg-modal-footer` as purely presentational sections for the header, body, and footer of a modal.
 
+When the dialog contains a `pg-modal-body`, the header and footer stay fixed and only the body scrolls once the content is taller than the viewport allows. Place the sections directly in the template, not inside a wrapper element.
+
 ## Accessibility
 
 The browser provides the modal behavior, so subclasses should not add it again.

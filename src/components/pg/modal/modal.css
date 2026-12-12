@@ -11,6 +11,23 @@ dialog:modal {
   /* Stop scrolling inside the dialog from chaining to the page */
   overscroll-behavior: contain;
 }
+/*
+  With pg-modal-body, stack the sections in a column capped by the dialog's
+  max-block-size so only the body scrolls and the header and footer stay put.
+  Scoped to [open] so it does not override the closed dialog's display: none.
+*/
+dialog[open]:has(> pg-modal-body) {
+  display: flex;
+  flex-direction: column;
+}
+dialog[open] > :is(pg-modal-header, pg-modal-footer) {
+  flex: none;
+}
+dialog[open] > pg-modal-body {
+  flex: 1 1 auto;
+  /* Flex items will not shrink below their content without this */
+  min-block-size: 0;
+}
 dialog::backdrop {
   background: var(--pg-modal-backdrop, rgba(0, 0, 0, 0.6));
   /* ::backdrop is not a scroll container unless overflow is set */
