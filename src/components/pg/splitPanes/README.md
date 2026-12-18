@@ -24,6 +24,15 @@ import PgPane from '@pictogrammers/components/pg/pane';
 
 A divider is rendered before every pane except the first. Its label comes from the `label` attribute of the pane that follows it.
 
+Set `hide` on a pane to hide it. Dividers only show between visible panes, and dragging one resizes the nearest visible pane on each side.
+
+```html
+<pg-split-panes>
+  <pg-pane>Tree</pg-pane>
+  <pg-pane hide>Only shown for some files</pg-pane>
+</pg-split-panes>
+```
+
 | Attribute  | Description   |
 | ---------- | ------------- |
 | direction  | `vertical` (default, stacked top to bottom) or `horizontal` (side by side). |
@@ -41,4 +50,4 @@ A divider is rendered before every pane except the first. Its label comes from t
 | `--pg-focus-color`         | `rgba(79, 143, 249, 0.5)` | Divider hover/active color |
 | `--pg-split-panes-label-color` | `#453C4F` | Divider label text color |
 
-> See `pg-pane` for the `label`, `minSize`, `defaultSize` and `size` attributes.
+> See `pg-pane` for the `label`, `minSize`, `defaultSize`, `size` and `hide` attributes.

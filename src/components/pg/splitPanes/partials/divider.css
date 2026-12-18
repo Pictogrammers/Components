@@ -5,6 +5,10 @@
   z-index: 1;
 }
 
+:host(.hide) {
+  display: none;
+}
+
 [part=divider] {
   display: flex;
   align-items: center;

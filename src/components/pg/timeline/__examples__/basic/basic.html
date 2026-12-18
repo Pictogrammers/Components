@@ -1,0 +1,23 @@
+<div class="example">
+  <div class="timeline">
+    <pg-timeline part="timeline" label="Animation timeline"></pg-timeline>
+  </div>
+  <div class="tools">
+    <label>
+      Zoom
+      <input part="zoom" type="range" min="0.25" max="4" step="0.25" value="1" />
+      <output part="zoomValue">1rem</output>
+    </label>
+    <label>
+      Step
+      <select part="step">
+        <option value="10">10ms</option>
+        <option value="40" selected>40ms (25fps)</option>
+        <option value="100">100ms</option>
+      </select>
+    </label>
+    <button part="addLayer" type="button">Add Layer</button>
+  </div>
+  <p>Selected: <code part="selected">none</code></p>
+  <p>Last event: <code part="event">none</code></p>
+</div>

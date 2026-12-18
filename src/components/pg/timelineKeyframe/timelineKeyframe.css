@@ -1,0 +1,120 @@
+/*
+  Position and size come from units, never pixels:
+  left  = start / step * zoom (rem)
+  width = duration / step * zoom (rem)
+  so changing zoom or step on the timeline only updates one variable.
+*/
+:host {
+  position: absolute;
+  top: var(--pg-timeline-keyframe-inset, 0.25rem);
+  bottom: var(--pg-timeline-keyframe-inset, 0.25rem);
+  left: calc(var(--pg-_timeline-start, 0) / var(--pg-_timeline-step, 40) * var(--pg-_timeline-zoom, 1) * 1rem);
+  width: calc(var(--pg-_timeline-duration, 0) / var(--pg-_timeline-step, 40) * var(--pg-_timeline-zoom, 1) * 1rem);
+  min-width: 0.25rem;
+  box-sizing: border-box;
+  outline: none;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  contain: layout style;
+}
+
+:host([aria-selected="true"]) {
+  z-index: 1;
+}
+
+:host(:focus-visible) {
+  z-index: 2;
+}
+
+[part=keyframe] {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  box-sizing: border-box;
+  padding: 0 0.375rem;
+  border-radius: var(--pg-timeline-keyframe-border-radius, 0.25rem);
+  border: 1px solid var(--pg-timeline-keyframe-border-color, #2F2836);
+  background: var(--pg-timeline-keyframe-background, #8E84A0);
+  color: var(--pg-timeline-keyframe-color, #FFFFFF);
+  font-family: var(--pg-font-family, system-ui);
+  font-size: 0.75rem;
+  cursor: grab;
+  transition: background-color 0.1s ease-out;
+}
+
+:host(:hover) [part=keyframe] {
+  background: var(--pg-timeline-keyframe-hover-background, #6F6582);
+}
+
+:host([aria-selected="true"]) [part=keyframe] {
+  background: var(--pg-timeline-keyframe-selected-background, rgb(79, 143, 249));
+  border-color: var(--pg-timeline-keyframe-selected-border-color, #1F5FC8);
+}
+
+:host(:focus-visible) [part=keyframe] {
+  box-shadow: 0 0 0 3px var(--pg-focus-color, rgb(79, 143, 249, 0.5));
+}
+
+[part=text] {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+/* Resize handles straddle each edge, shown once selected */
+[part=handleStart],
+[part=handleEnd] {
+  display: none;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0.5rem;
+  cursor: ew-resize;
+  z-index: 1;
+}
+
+[part=handleStart] {
+  left: -0.25rem;
+}
+
+[part=handleEnd] {
+  right: -0.25rem;
+}
+
+[part=handleStart]::before,
+[part=handleEnd]::before {
+  content: '';
+  position: absolute;
+  top: 20%;
+  bottom: 20%;
+  left: calc(50% - 0.125rem);
+  width: 0.25rem;
+  border-radius: 0.125rem;
+  background: var(--pg-timeline-keyframe-handle-color, #FFFFFF);
+  box-shadow: 0 0 0 1px var(--pg-timeline-keyframe-selected-border-color, #1F5FC8);
+}
+
+:host([aria-selected="true"]) [part=handleStart],
+:host([aria-selected="true"]) [part=handleEnd] {
+  display: block;
+}
+
+@media (forced-colors: active) {
+  [part=keyframe] {
+    border-color: CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+  :host([aria-selected="true"]) [part=keyframe] {
+    background: Highlight;
+    color: HighlightText;
+  }
+  [part=handleStart]::before,
+  [part=handleEnd]::before {
+    background: HighlightText;
+  }
+}

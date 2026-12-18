@@ -12,6 +12,10 @@
   flex: 0 0 var(--pg-pane-size, auto);
 }
 
+:host(.hide) {
+  display: none;
+}
+
 [part=content] {
   box-sizing: border-box;
   width: 100%;

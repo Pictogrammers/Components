@@ -1,4 +1,4 @@
-import { Component, Prop, normalizeFloat, normalizeString } from '@pictogrammers/element';
+import { Component, Prop, normalizeBoolean, normalizeFloat, normalizeString } from '@pictogrammers/element';
 
 import template from './pane.html';
 import style from './pane.css';
@@ -14,10 +14,24 @@ export default class PgPane extends HTMLElement {
   @Prop(normalizeFloat) minSize: number = 0;
   @Prop(normalizeFloat) defaultSize: number = 0;
   @Prop(normalizeFloat) size: number = 0;
+  @Prop(normalizeBoolean) hide: boolean = false;
 
   #lastSize: number = 0;
+  #lastHide: boolean = false;
 
   render(changes: any) {
+    if (changes.hide) {
+      // Not `hidden`: :host's display would override it.
+      this.classList.toggle('hide', this.hide);
+      if (this.hide !== this.#lastHide) {
+        this.#lastHide = this.hide;
+        // pg-split-panes hides the divider that goes with this pane.
+        this.dispatchEvent(new CustomEvent('hidechange', {
+          detail: { hide: this.hide },
+          bubbles: true
+        }));
+      }
+    }
     if (changes.size || changes.defaultSize || changes.minSize) {
       const effectiveSize = this.size > 0 ? this.size : this.defaultSize;
 

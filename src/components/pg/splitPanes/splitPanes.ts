@@ -29,9 +29,12 @@ export default class PgSplitPanes extends HTMLElement {
   @Part() $slot: HTMLSlotElement;
 
   #panes: PgPane[] = [];
+  // The divider rendered before each pane but the first.
+  #dividerBefore = new Map<PgPane, PgPartialDivider>();
 
   connectedCallback() {
     this.$slot.addEventListener('slotchange', this.#handleSlotChange.bind(this));
+    this.addEventListener('hidechange', this.#handleHideChange.bind(this));
   }
 
   render(changes: any) {
@@ -62,6 +65,7 @@ export default class PgSplitPanes extends HTMLElement {
     for (const divider of this.#dividers()) {
       divider.remove();
     }
+    this.#dividerBefore.clear();
 
     panes.forEach((pane, i) => {
       if (i === 0) {
@@ -71,15 +75,52 @@ export default class PgSplitPanes extends HTMLElement {
       divider.direction = this.direction;
       divider.label = panes[i].label;
       this.insertBefore(divider, pane);
-      this.#wireDivider(divider, panes[i - 1], pane);
+      this.#dividerBefore.set(pane, divider);
+      this.#wireDivider(divider, pane);
     });
+    this.#syncDividers();
   }
 
-  #wireDivider(divider: PgPartialDivider, before: PgPane, after: PgPane) {
+  #handleHideChange(e: Event) {
+    // Also bubbles up from panes of nested pg-split-panes.
+    if (this.#panes.includes(e.target as PgPane)) {
+      this.#syncDividers();
+    }
+  }
+
+  /**
+   * Dividers only sit between visible panes: one is hidden with the pane
+   * after it, or when every pane before it is hidden.
+   */
+  #syncDividers() {
+    let visibleBefore = false;
+    for (const pane of this.#panes) {
+      const divider = this.#dividerBefore.get(pane);
+      if (divider) {
+        divider.classList.toggle('hide', pane.hide || !visibleBefore);
+      }
+      if (!pane.hide) {
+        visibleBefore = true;
+      }
+    }
+  }
+
+  /**
+   * The nearest visible pane before this one, which its divider resizes.
+   */
+  #visiblePaneBefore(pane: PgPane): PgPane | undefined {
+    const index = this.#panes.indexOf(pane);
+    return this.#panes.slice(0, index).reverse().find((p) => !p.hide);
+  }
+
+  #wireDivider(divider: PgPartialDivider, after: PgPane) {
+    let before: PgPane | undefined;
     let startBefore = 0;
     let startAfter = 0;
 
     divider.addEventListener('dragstart', () => {
+      before = this.#visiblePaneBefore(after);
+      if (!before) { return; }
       const horizontal = this.direction === 'horizontal';
       const beforeRect = before.getBoundingClientRect();
       const afterRect = after.getBoundingClientRect();
@@ -88,6 +129,7 @@ export default class PgSplitPanes extends HTMLElement {
     });
 
     divider.addEventListener('drag', (e: any) => {
+      if (!before) { return; }
       const horizontal = this.direction === 'horizontal';
       const delta = horizontal ? e.detail.dx : e.detail.dy;
       const beforeMin = remToPx(before.minSize);

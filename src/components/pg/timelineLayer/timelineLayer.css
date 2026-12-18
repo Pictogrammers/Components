@@ -1,0 +1,94 @@
+:host {
+  display: block;
+}
+
+[part=layer] {
+  display: flex;
+  height: var(--pg-timeline-layer-height, 2rem);
+  border-bottom: 1px solid var(--pg-timeline-border-color, #E2DFE6);
+}
+
+/* Stays put while the tracks scroll horizontally */
+[part=label] {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  width: var(--pg-timeline-label-width, 8rem);
+  margin: 0;
+  padding: 0 0.5rem;
+  border: 0;
+  border-right: 1px solid var(--pg-timeline-border-color, #E2DFE6);
+  background: var(--pg-timeline-label-background, #F7F6F8);
+  color: var(--pg-timeline-label-color, #453C4F);
+  font-family: var(--pg-font-family, system-ui);
+  font-size: var(--pg-timeline-label-font-size, 0.875rem);
+  text-align: left;
+  cursor: default;
+  outline: none;
+}
+
+[part=label]:hover {
+  background: var(--pg-timeline-label-hover-background, #ECEAF0);
+}
+
+[part=label]:focus-visible {
+  box-shadow: 0 0 0 3px var(--pg-focus-color, rgb(79, 143, 249, 0.5)) inset;
+}
+
+/* Drag the label up or down to reorder layers */
+[part=grip] {
+  flex: 0 0 auto;
+  width: 1rem;
+  height: 1rem;
+  margin: 0 0.125rem 0 -0.375rem;
+  fill: currentColor;
+  opacity: 0.4;
+  cursor: grab;
+}
+
+[part=label]:hover [part=grip] {
+  opacity: 0.8;
+}
+
+:host(.dragging) [part=layer] {
+  opacity: 0.5;
+}
+
+:host(.dragging) [part=label],
+:host(.dragging) [part=grip] {
+  cursor: grabbing;
+}
+
+[part=labelText] {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Minor line every step, major line every --pg-_timeline-major steps */
+[part=track] {
+  position: relative;
+  flex: 0 0 auto;
+  width: calc(var(--pg-_timeline-steps, 0) * var(--pg-_timeline-zoom, 1) * 1rem);
+  outline: none;
+  background-color: var(--pg-timeline-track-background, #FFFFFF);
+  background-image:
+    repeating-linear-gradient(
+      to right,
+      var(--pg-timeline-major-color, rgba(69, 60, 79, 0.18)) 0 1px,
+      transparent 1px calc(var(--pg-_timeline-major, 5) * var(--pg-_timeline-zoom, 1) * 1rem)
+    ),
+    repeating-linear-gradient(
+      to right,
+      var(--pg-timeline-minor-color, rgba(69, 60, 79, 0.06)) 0 1px,
+      transparent 1px calc(var(--pg-_timeline-zoom, 1) * 1rem)
+    );
+}
+
+[part=track]:focus-visible {
+  box-shadow: 0 0 0 3px var(--pg-focus-color, rgb(79, 143, 249, 0.5)) inset;
+}

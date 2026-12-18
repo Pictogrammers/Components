@@ -1,0 +1,33 @@
+<div part="timeline" role="group" aria-describedby="help">
+  <div part="scroll">
+    <div part="header">
+      <div part="corner">
+        <span part="cornerText">Layers</span>
+        <button part="addLayer" type="button" aria-label="Add layer" title="Add layer">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z" /></svg>
+        </button>
+      </div>
+      <div part="ruler" aria-hidden="true"></div>
+    </div>
+    <div part="layers"></div>
+    <div part="fill"></div>
+    <div part="dropIndicator" hidden></div>
+  </div>
+  <div part="help" id="help" hidden>
+    Arrow keys move between key frames and layers.
+    Space selects, Control Space adds to the selection.
+    Shift with Left or Right Arrow moves the selected key frames one step.
+    Alt with Left or Right Arrow changes the duration.
+    Alt Shift with Left or Right Arrow moves the start edge.
+    Insert adds a key frame, Delete removes the selection, F2 renames a key frame.
+    On a layer label, Enter renames the layer and Alt with Up or Down Arrow moves it.
+    Shift F10 or the Menu key opens more options.
+    Control Plus and Control Minus zoom, Control 0 resets the zoom.
+  </div>
+  <div part="status" role="status" aria-live="polite"></div>
+  <div part="tooltip" popover="manual" aria-hidden="true">
+    <div part="tooltipLabel" hidden></div>
+    <div><span part="tooltipStartLabel">Start</span> <strong part="tooltipStart"></strong></div>
+    <div><span part="tooltipDurationLabel">Duration</span> <strong part="tooltipDuration"></strong></div>
+  </div>
+</div>
