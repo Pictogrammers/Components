@@ -61,7 +61,7 @@
 }
 
 /* The button column joins the input's right edge */
-[part=input]:has(+ [part=buttons]) {
+[part=input]:has(+ [part=buttons]:not([hidden])) {
   border-start-end-radius: var(--pg-input-number-input-end-radius, 0);
   border-end-end-radius: var(--pg-input-number-input-end-radius, 0);
 }
@@ -77,6 +77,11 @@
   width: var(--pg-input-number-buttons-width, 1.5rem);
   contain: size;
   margin-inline-start: -1px;
+}
+
+/* disableButtons: the input takes the full width */
+[part=buttons][hidden] {
+  display: none;
 }
 
 [part=buttonPlus],

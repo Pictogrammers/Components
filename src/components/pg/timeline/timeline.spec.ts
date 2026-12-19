@@ -828,6 +828,100 @@ describe('pg-timeline', () => {
     });
   });
 
+  describe('scrolling to key frames', () => {
+    // A 400 x 100 view at the page origin; the labels take 128px on the
+    // left and the ruler 28px on top (scroll padding).
+    let scroll: HTMLElement;
+    let position: { left: number, top: number };
+
+    beforeEach(() => {
+      scroll = component.shadowRoot!.querySelector('[part=scroll]') as HTMLElement;
+      position = { left: 0, top: 0 };
+      Object.defineProperty(scroll, 'scrollLeft', { configurable: true, get: () => position.left, set: (v) => { position.left = v; } });
+      Object.defineProperty(scroll, 'scrollTop', { configurable: true, get: () => position.top, set: (v) => { position.top = v; } });
+      Object.defineProperty(scroll, 'clientWidth', { configurable: true, value: 400 });
+      Object.defineProperty(scroll, 'clientHeight', { configurable: true, value: 100 });
+      scroll.getBoundingClientRect = () => ({
+        left: 0, top: 0, right: 400, bottom: 100, width: 400, height: 100, x: 0, y: 0, toJSON() {},
+      });
+      const computed = window.getComputedStyle;
+      vi.spyOn(window, 'getComputedStyle').mockImplementation((element: Element, pseudo?: string | null) => {
+        const style = computed(element, pseudo);
+        if (element !== scroll) { return style; }
+        return { ...style, scrollPaddingLeft: '128px', scrollPaddingTop: '28px' } as CSSStyleDeclaration;
+      });
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    // Key frame (layerIndex, keyframeIndex) laid out at content x / y,
+    // moved by the scroll position.
+    function place(layerIndex: number, keyframeIndex: number, x: number, y: number, width: number, height = 24) {
+      keyframeElement(layerIndex, keyframeIndex).getBoundingClientRect = () => {
+        const left = x - position.left;
+        const top = y - position.top;
+        return { left, top, right: left + width, bottom: top + height, width, height, x: left, y: top, toJSON() {} };
+      };
+    }
+
+    it('should scroll right just enough to show a key frame past the view', () => {
+      place(0, 1, 600, 28, 32);
+      component.scrollToKeyframe(0, 1);
+      // Its right edge at the view's right edge.
+      expect(position).toEqual({ left: 232, top: 0 });
+    });
+
+    it('should scroll left to clear the sticky layer labels', () => {
+      position.left = 300;
+      place(0, 0, 200, 28, 32);
+      component.scrollToKeyframe(0, 0);
+      // Its left edge just right of the labels.
+      expect(position.left).toBe(72);
+    });
+
+    it('should scroll vertically to clear the ruler and show lower layers', () => {
+      place(1, 0, 200, 120, 32, 40);
+      component.scrollToKeyframe(1, 0);
+      expect(position).toEqual({ left: 0, top: 60 });
+      position.top = 60;
+      place(0, 0, 200, 40, 24);
+      component.scrollToKeyframe(0, 0);
+      expect(position.top).toBe(12);
+    });
+
+    it('should show the start of a key frame wider than the view', () => {
+      place(0, 0, 600, 28, 1000);
+      component.scrollToKeyframe(0, 0);
+      expect(position.left).toBe(472);
+    });
+
+    it('should not scroll for a key frame in view or one that does not exist', () => {
+      place(0, 0, 200, 40, 32);
+      component.scrollToKeyframe(0, 0);
+      component.scrollToKeyframe(5, 0);
+      component.scrollToKeyframe(0, 9);
+      expect(position).toEqual({ left: 0, top: 0 });
+    });
+
+    it('should scroll when selecting with scroll, and not by default', () => {
+      place(0, 1, 600, 28, 32);
+      component.select(0, 1);
+      expect(position.left).toBe(0);
+      component.select(0, 1, { scroll: true });
+      expect(position.left).toBe(232);
+      expect(component.getSelected().map((ref) => ref.keyframeIndex)).toEqual([1]);
+    });
+
+    it('should scroll the key frame focused from the keyboard', () => {
+      place(0, 1, 600, 28, 32);
+      key(keyframeElement(0, 0), 'ArrowRight');
+      expect(layerElement(0).shadowRoot!.activeElement).toBe(keyframeElement(0, 1));
+      expect(position.left).toBe(232);
+    });
+  });
+
   it('should follow layer changes made directly to the data', () => {
     component.layers[1].keyframes.push({ start: 10, duration: 1 });
     expect(layerElement(1).$track.children.length).toBe(2);

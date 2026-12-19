@@ -1,4 +1,4 @@
-import { Component, Prop, Part } from '@pictogrammers/element';
+import { Component, Prop, Part, normalizeBoolean } from '@pictogrammers/element';
 
 import template from './inputCheck.html';
 import style from './inputCheck.css';
@@ -14,7 +14,7 @@ const PATH_CHECKED = 'M19 19L5 19V5H15V3H5C3.89 3 3 3.89 3 5V19C3 20.1 3.89 21 5
 export default class PgInputCheck extends HTMLElement {
   @Prop() value: string | boolean = false;
   @Prop() disabled: boolean = false;
-  @Prop() readOnly: boolean = false;
+  @Prop(normalizeBoolean) readOnly: boolean = false;
 
   @Part() $button: HTMLButtonElement;
   @Part() $path: SVGPathElement;

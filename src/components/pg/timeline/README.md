@@ -127,7 +127,7 @@ this.$timeline.addEventListener('change', (e: any) => {
 | Method | Description |
 | ------ | ----------- |
 | `getSelected()` | Selected key frames as `TimelineKeyframeRef[]` |
-| `select(layerIndex, keyframeIndex, { append? })` | Select a key frame without moving focus. Replaces the selection unless `append: true`. Dispatches `select` |
+| `select(layerIndex, keyframeIndex, { append?, scroll? })` | Select a key frame without moving focus. Replaces the selection unless `append: true`; `scroll: true` also scrolls it into view (see `scrollToKeyframe`). Dispatches `select` |
 | `selectLayer(layerIndex, { append? })` | Select every key frame in a layer. Dispatches `select` |
 | `unselectAll()` | Clear the selection. Dispatches `select` |
 | `addLayer(label?, index?)` | Add a layer (default `Layer N`, at the end). Returns its index. Dispatches `addlayer` |
@@ -140,6 +140,7 @@ this.$timeline.addEventListener('change', (e: any) => {
 | `zoomIn()` / `zoomOut()` | Next / previous zoom level (`0.25`, `0.5`, `0.75`, `1`, `1.25`, `1.5`, `2`, `3`, `4`), keeping the focused key frame (else the left edge) in place. Returns the new zoom. Dispatches `zoom` |
 | `resetZoom()` | Zoom back to `1`. Dispatches `zoom` |
 | `focusKeyframe(layerIndex, keyframeIndex)` | Focus a key frame and scroll it into view |
+| `scrollToKeyframe(layerIndex, keyframeIndex)` | Scroll the timeline the least needed to show a key frame clear of the layer labels and ruler, without moving focus. Only the timeline scrolls, never the page or its containers. A key frame wider than the view shows its start |
 
 ## Mouse and Touch
 

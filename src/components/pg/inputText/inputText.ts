@@ -1,4 +1,4 @@
-import { Component, Prop, Part } from '@pictogrammers/element';
+import { Component, Prop, Part, normalizeBoolean } from '@pictogrammers/element';
 
 import template from './inputText.html';
 import style from './inputText.css';
@@ -15,7 +15,7 @@ export default class PgInputText extends HTMLElement {
   @Prop() name: string = '';
   @Prop() value: string = '';
   @Prop() placeholder: string = '';
-  @Prop() readOnly: boolean = false;
+  @Prop(normalizeBoolean) readOnly: boolean = false;
   @Prop() label: string = '';
 
   @Part() $input: HTMLInputElement;

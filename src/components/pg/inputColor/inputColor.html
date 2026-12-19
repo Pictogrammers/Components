@@ -1,0 +1,12 @@
+<div part="layout" role="group">
+  <button part="swatch" type="button" aria-haspopup="dialog" aria-expanded="false">
+    <span part="swatchColor"></span>
+  </button>
+  <div part="rgb">
+    <label part="labelRed"><span part="letter">R</span><input part="red" type="number" min="0" max="255" step="1" inputmode="numeric" aria-label="Red" /></label>
+    <label part="labelGreen"><span part="letter">G</span><input part="green" type="number" min="0" max="255" step="1" inputmode="numeric" aria-label="Green" /></label>
+    <label part="labelBlue"><span part="letter">B</span><input part="blue" type="number" min="0" max="255" step="1" inputmode="numeric" aria-label="Blue" /></label>
+  </div>
+  <input part="hex" type="text" aria-label="Hex" spellcheck="false" autocomplete="off" maxlength="7" hidden />
+  <button part="format" type="button"></button>
+</div>

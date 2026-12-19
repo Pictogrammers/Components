@@ -72,4 +72,20 @@ describe('pg-input-text', () => {
     expect($input.placeholder).toEqual('Hello World!');
   });
 
+  it('should be read-only with the read-only attribute', () => {
+    const component = selectComponent<PgInputText>(PG_INPUT_TEXT);
+    const { $input } = component;
+    expect($input.readOnly).toBe(false);
+    component.setAttribute('read-only', '');
+    expect(component.readOnly).toBe(true);
+    expect($input.readOnly).toBe(true);
+    component.setAttribute('read-only', 'false');
+    expect(component.readOnly).toBe(false);
+    expect($input.readOnly).toBe(false);
+    component.setAttribute('read-only', '');
+    component.removeAttribute('read-only');
+    expect(component.readOnly).toBe(false);
+    expect($input.readOnly).toBe(false);
+  });
+
 });

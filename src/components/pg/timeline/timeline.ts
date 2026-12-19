@@ -51,6 +51,8 @@ export type TimelineEdge = 'start' | 'end';
 export type TimelineSelectOptions = {
   /** Add to the current selection instead of replacing it. */
   append?: boolean;
+  /** Scroll the key frame into view (`select` only), see scrollToKeyframe(). */
+  scroll?: boolean;
 };
 
 type DragMode = 'move' | TimelineEdge;
@@ -283,6 +285,9 @@ export default class PgTimeline extends HTMLElement {
       this.#clearSelection();
     }
     this.#keyframe(layerIndex, keyframeIndex).selected = true;
+    if (options.scroll) {
+      this.scrollToKeyframe(layerIndex, keyframeIndex);
+    }
     this.#dispatchSelect();
   }
 
@@ -526,6 +531,15 @@ export default class PgTimeline extends HTMLElement {
   /** Move focus to a key frame and scroll it into view. */
   focusKeyframe(layerIndex: number, keyframeIndex: number) {
     this.#focusElement(this.#layerElement(layerIndex)?.getKeyframeElement(keyframeIndex) ?? null);
+  }
+
+  /**
+   * Scroll the timeline the least needed to show a key frame clear of the
+   * sticky layer labels and ruler. Doesn't move focus. A key frame wider
+   * than the view shows its start.
+   */
+  scrollToKeyframe(layerIndex: number, keyframeIndex: number) {
+    this.#scrollIntoView(this.#layerElement(layerIndex)?.getKeyframeElement(keyframeIndex) ?? null);
   }
 
   // --- Data helpers ---
@@ -1502,7 +1516,35 @@ export default class PgTimeline extends HTMLElement {
     if (!element) { return; }
     this.#setTabStop(element);
     element.focus({ preventScroll: true });
-    element.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    this.#scrollIntoView(element);
+  }
+
+  /**
+   * Like scrollIntoView({ block: 'nearest', inline: 'nearest' }) honoring
+   * the scroll padding, but only scrolls the timeline: never the page or
+   * the containers around it.
+   */
+  #scrollIntoView(element: HTMLElement | null) {
+    if (!element) { return; }
+    const scroll = this.$scroll;
+    const view = scroll.getBoundingClientRect();
+    const style = getComputedStyle(scroll);
+    // Visible area: the client box less the sticky labels and ruler.
+    const left = view.left + scroll.clientLeft + (parseFloat(style.scrollPaddingLeft) || 0);
+    const top = view.top + scroll.clientTop + (parseFloat(style.scrollPaddingTop) || 0);
+    const right = view.left + scroll.clientLeft + scroll.clientWidth;
+    const bottom = view.top + scroll.clientTop + scroll.clientHeight;
+    const rect = element.getBoundingClientRect();
+    const delta = (start: number, end: number, min: number, max: number) => {
+      if (start < min || end - start > max - min) { return start - min; }
+      if (end > max) { return end - max; }
+      return 0;
+    };
+    const dx = delta(rect.left, rect.right, left, right);
+    const dy = delta(rect.top, rect.bottom, top, bottom);
+    if (dx) { scroll.scrollLeft += dx; }
+    if (dy) { scroll.scrollTop += dy; }
+    if (dx || dy) { this.#positionTooltip(); }
   }
 
   #focusLabel(layerIndex: number) {

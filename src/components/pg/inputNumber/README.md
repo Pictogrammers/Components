@@ -29,10 +29,20 @@ this.$input.addEventListener('input', (e: any) => {
 | min         |          | Default `-1 * Number.MAX_SAFE_INTEGER` |
 | max         |          | Default `Number.MAX_SAFE_INTEGER` |
 | placeholder |          | Placeholder text |
+| read-only   | Yes      | Value can't be edited; also hides the buttons. Default `false` |
+| disable-buttons | Yes  | Hide the plus and minus buttons. Default `false` |
 
 ## Layout
 
-The plus and minus buttons are stacked on the right of the input, plus on top. Together they are as tall as the input, so they never make the field taller, and the icons scale to fit.
+The plus and minus buttons are stacked on the right of the input, plus on top. Together they are as tall as the input, so they never make the field taller, and the icons scale to fit. They are also hidden while `read-only` is set. Set `disable-buttons` to remove them; the input then takes the full width with all four corners rounded.
+
+```html
+<pg-input-number value="50" disable-buttons></pg-input-number>
+```
+
+## Accessibility
+
+The plus and minus buttons only show icons, so they are named "Increase" and "Decrease" for screen readers.
 
 ## CSS Custom Properties
 

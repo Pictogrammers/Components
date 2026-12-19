@@ -5,6 +5,7 @@ import style from './menuIcon.css'
 import { copyText, getCopySvgInline } from '../shared/copy';
 import { addInfoToast } from '../shared/toast';
 import { Icon } from '../shared/models/icon';
+import PgInputColor from '../inputColor/inputColor';
 
 @Component({
   selector: 'pg-menu-icon',
@@ -36,7 +37,7 @@ export default class PgMenuIcon extends HTMLElement {
 
   @Part() $color: any;
   @Part() $colorPicker: any;
-  @Part() $colorHexRgb: any;
+  @Part() $colorInput: PgInputColor;
 
   @Local('store') store = new Map<string, any>([
     ['cachePngColor', '#000000'],
@@ -64,7 +65,7 @@ export default class PgMenuIcon extends HTMLElement {
       if (preventSvgColor) { preventSvgColor = false; return; }
       this.color = 'svg';
       this.$colorPicker.value = this.store.get('cacheSvgColor');
-      this.$colorHexRgb.value = this.store.get('cacheSvgColor');
+      this.$colorInput.value = this.store.get('cacheSvgColor');
       const self = this;
       //createPopper(this.$svgColor, this.$color, {
       //  placement: 'bottom-start'
@@ -97,7 +98,7 @@ export default class PgMenuIcon extends HTMLElement {
       if (preventPngColor) { preventPngColor = false; return; }
       this.color = 'png';
       this.$colorPicker.value = this.store.get('cachePngColor');
-      this.$colorHexRgb.value = this.store.get('cachePngColor');
+      this.$colorInput.value = this.store.get('cachePngColor');
       const self = this;
       //createPopper(this.$pngColor, this.$color, {
       //  placement: 'bottom-start'
@@ -230,7 +231,7 @@ export default class PgMenuIcon extends HTMLElement {
     this.$png48.classList.toggle('active', cachePngSize === 48);
     this.$png96.classList.toggle('active', cachePngSize === 96);
     this.$colorPicker.addEventListener('select', this.handleColorSelect.bind(this));
-    this.$colorHexRgb.addEventListener('change', this.handleHexRgbChange.bind(this));
+    this.$colorInput.addEventListener('input', this.handleColorInput.bind(this));
     this.syncEyedropper();
   }
 
@@ -243,20 +244,20 @@ export default class PgMenuIcon extends HTMLElement {
         this.store.set('cachePngColor', e.detail.hex);
         break;
     }
-    this.$colorHexRgb.value = e.detail.hex;
+    this.$colorInput.value = e.detail.hex;
     this.syncEyedropper();
   }
 
-  handleHexRgbChange(e) {
+  handleColorInput(e) {
     switch(this.color) {
       case 'svg':
-        this.store.set('cacheSvgColor', e.detail.hex);
+        this.store.set('cacheSvgColor', e.detail.value);
         break;
       case 'png':
-        this.store.set('cachePngColor', e.detail.hex);
+        this.store.set('cachePngColor', e.detail.value);
         break;
     }
-    this.$colorPicker.value = e.detail.hex;
+    this.$colorPicker.value = e.detail.value;
     this.syncEyedropper();
   }
 

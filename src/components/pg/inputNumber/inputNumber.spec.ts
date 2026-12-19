@@ -85,4 +85,67 @@ describe('pg-input-number', () => {
     expect([...$buttons.children]).toEqual([$buttonPlus, $buttonMinus]);
   });
 
+  it('should name the plus and minus buttons', () => {
+    const component = selectComponent<PgInputNumber>(PG_INPUT_NUMBER);
+    const { $buttonPlus, $buttonMinus } = component;
+    expect($buttonPlus.$button.getAttribute('aria-label')).toBe('Increase');
+    expect($buttonMinus.$button.getAttribute('aria-label')).toBe('Decrease');
+  });
+
+  it('should show the buttons by default', () => {
+    const component = selectComponent<PgInputNumber>(PG_INPUT_NUMBER);
+    expect(component.disableButtons).toBe(false);
+    expect(component.$buttons.hidden).toBe(false);
+  });
+
+  it('should hide the buttons with disableButtons', () => {
+    const component = selectComponent<PgInputNumber>(PG_INPUT_NUMBER);
+    component.disableButtons = true;
+    expect(component.$buttons.hidden).toBe(true);
+    component.disableButtons = false;
+    expect(component.$buttons.hidden).toBe(false);
+  });
+
+  it('should hide the buttons when readOnly', () => {
+    const component = selectComponent<PgInputNumber>(PG_INPUT_NUMBER);
+    component.readOnly = true;
+    expect(component.$buttons.hidden).toBe(true);
+    component.readOnly = false;
+    expect(component.$buttons.hidden).toBe(false);
+  });
+
+  it('should be read-only with the read-only attribute', () => {
+    const component = selectComponent<PgInputNumber>(PG_INPUT_NUMBER);
+    component.setAttribute('read-only', '');
+    expect(component.readOnly).toBe(true);
+    expect(component.$input.readOnly).toBe(true);
+    expect(component.$buttons.hidden).toBe(true);
+    component.setAttribute('read-only', 'false');
+    expect(component.readOnly).toBe(false);
+    expect(component.$input.readOnly).toBe(false);
+    expect(component.$buttons.hidden).toBe(false);
+    component.setAttribute('read-only', '');
+    component.removeAttribute('read-only');
+    expect(component.readOnly).toBe(false);
+    expect(component.$input.readOnly).toBe(false);
+  });
+
+  it('should keep the buttons hidden when disableButtons outlives readOnly', () => {
+    const component = selectComponent<PgInputNumber>(PG_INPUT_NUMBER);
+    component.disableButtons = true;
+    component.readOnly = true;
+    component.readOnly = false;
+    expect(component.$buttons.hidden).toBe(true);
+  });
+
+  it('should hide the buttons with the disable-buttons attribute', () => {
+    const component = selectComponent<PgInputNumber>(PG_INPUT_NUMBER);
+    component.setAttribute('disable-buttons', '');
+    expect(component.disableButtons).toBe(true);
+    expect(component.$buttons.hidden).toBe(true);
+    component.removeAttribute('disable-buttons');
+    expect(component.disableButtons).toBe(false);
+    expect(component.$buttons.hidden).toBe(false);
+  });
+
 });

@@ -1,0 +1,151 @@
+:host {
+  display: contents;
+}
+
+/*
+  Below the source, flipped above when below would clip, and mirrored near
+  the right edge of the screen.
+*/
+[part="overlay"] {
+  --pg-_overlay-color-size: var(--pg-overlay-color-size, 12rem);
+  --pg-_overlay-color-ring: var(--pg-overlay-color-ring-width, 1.25rem);
+  /* The square fits inside the ring with a small gap */
+  --pg-_overlay-color-square: calc(
+    (var(--pg-_overlay-color-size) - 2 * var(--pg-_overlay-color-ring) - 0.5rem) * 0.7071
+  );
+  --pg-_overlay-color-pure: hsl(calc(var(--pg-_overlay-color-hue, 0) * 1deg) 100% 50%);
+  margin: 0;
+  padding: var(--pg-overlay-color-padding, 0.75rem);
+  border: 1px solid var(--pg-overlay-color-border-color, #453C4F);
+  border-radius: var(--pg-overlay-color-border-radius, 0.5rem);
+  background: var(--pg-overlay-color-background, #FFFFFF);
+  color: var(--pg-overlay-color-color, #453C4F);
+  box-shadow: 0 0.125rem 0.5rem rgba(0, 0, 0, 0.25);
+  font-family: var(--pg-font-family, system-ui);
+  /* right / bottom: auto override the popover UA inset: 0 so flips work */
+  top: calc(anchor(bottom) + 0.25rem);
+  right: auto;
+  bottom: auto;
+  left: anchor(left);
+  position-visibility: always;
+  position-anchor: auto;
+  position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+}
+
+[part="overlay"]:popover-open {
+  display: grid;
+  gap: 0.75rem;
+}
+
+[part="wheel"] {
+  position: relative;
+  width: var(--pg-_overlay-color-size);
+  height: var(--pg-_overlay-color-size);
+  touch-action: none;
+  user-select: none;
+}
+
+/* Hue around the circle: 0deg (red) at the top, clockwise */
+[part="ring"] {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(#F00, #FF0, #0F0, #0FF, #00F, #F0F, #F00);
+  mask: radial-gradient(
+    farthest-side,
+    transparent calc(100% - var(--pg-_overlay-color-ring)),
+    #000 calc(100% - var(--pg-_overlay-color-ring) + 1px)
+  );
+  cursor: crosshair;
+  outline: none;
+}
+
+[part="hueThumb"],
+[part="squareThumb"] {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid #FFFFFF;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+
+[part="hueThumb"] {
+  --pg-_overlay-color-thumb: calc(var(--pg-_overlay-color-ring) - 0.125rem);
+  top: 50%;
+  left: 50%;
+  width: var(--pg-_overlay-color-thumb);
+  height: var(--pg-_overlay-color-thumb);
+  margin: calc(var(--pg-_overlay-color-thumb) / -2);
+  background: var(--pg-_overlay-color-pure);
+  transform:
+    rotate(calc(var(--pg-_overlay-color-hue, 0) * 1deg))
+    translateY(calc((var(--pg-_overlay-color-size) - var(--pg-_overlay-color-ring)) / -2));
+}
+
+/* Saturation left to right, brightness bottom to top */
+[part="square"] {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: var(--pg-_overlay-color-square);
+  height: var(--pg-_overlay-color-square);
+  translate: -50% -50%;
+  border-radius: 0.125rem;
+  background:
+    linear-gradient(to top, #000000, transparent),
+    linear-gradient(to right, #FFFFFF, var(--pg-_overlay-color-pure));
+  cursor: crosshair;
+  outline: none;
+}
+
+[part="squareThumb"] {
+  left: calc(var(--pg-_overlay-color-saturation, 0) * 100%);
+  top: calc((1 - var(--pg-_overlay-color-value, 0)) * 100%);
+  width: 0.875rem;
+  height: 0.875rem;
+  translate: -50% -50%;
+  background: var(--pg-_overlay-color-color, #000000);
+}
+
+/* The thumbs carry the focus ring */
+[part="ring"]:focus-visible ~ [part="hueThumb"],
+[part="square"]:focus-visible [part="squareThumb"] {
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5), 0 0 0 4px rgb(79, 143, 249);
+}
+
+[part="preview"] {
+  display: grid;
+  grid-template-columns: 1.5rem 1.5rem 1fr;
+  align-items: center;
+  gap: 0;
+}
+
+[part="original"],
+[part="current"] {
+  box-sizing: border-box;
+  height: 1.5rem;
+  border: 1px solid rgba(0, 0, 0, 0.25);
+}
+
+[part="original"] {
+  padding: 0;
+  border-radius: 0.25rem 0 0 0.25rem;
+  border-inline-end: 0;
+  cursor: pointer;
+  outline: none;
+}
+
+[part="original"]:focus-visible {
+  box-shadow: 0 0 0 3px rgba(79, 143, 249, 0.5);
+}
+
+[part="current"] {
+  border-radius: 0 0.25rem 0.25rem 0;
+}
+
+[part="hex"] {
+  padding-inline-start: 0.5rem;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}

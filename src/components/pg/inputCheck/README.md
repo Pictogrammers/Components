@@ -16,6 +16,7 @@ import PgInputCheck from '@pictogrammers/components/pg/inputCheck';
 | Attributes | Tested   | Description |
 | ---------- | -------- | ----------- |
 | value      | &#x2705; | `true` or `false` |
+| read-only  | &#x2705; | Clicks and keyboard presses don't toggle it. Default `false` |
 
 ## Events
 
