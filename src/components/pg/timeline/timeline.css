@@ -2,9 +2,8 @@
   display: block;
   height: 100%;
   min-height: 0;
-  --pg-_timeline-step: 40;
   --pg-_timeline-zoom: 1;
-  --pg-_timeline-steps: 0;
+  --pg-_timeline-frames: 0;
   --pg-_timeline-major: 5;
 }
 
@@ -99,9 +98,9 @@
 [part=ruler] {
   position: relative;
   flex: 0 0 auto;
-  width: calc(var(--pg-_timeline-steps) * var(--pg-_timeline-zoom) * 1rem);
+  width: calc(var(--pg-_timeline-frames) * var(--pg-_timeline-zoom) * 1rem);
   overflow: hidden;
-  /* Minor tick every step along the bottom edge */
+  /* Minor tick every frame along the bottom edge */
   background-image:
     repeating-linear-gradient(
       to right,

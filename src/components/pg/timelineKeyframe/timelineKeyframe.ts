@@ -11,7 +11,7 @@ const defaultFormat = (value: number) => `${value}`;
  * thousands of key frames carry no listeners of their own.
  *
  * The host is the focusable `option`, positioned with CSS from
- * `start` / `duration` and the timeline's `step` / `zoom` variables.
+ * `start` / `duration` (frames) and the timeline's `zoom` variable.
  */
 @Component({
   selector: 'pg-timeline-keyframe',

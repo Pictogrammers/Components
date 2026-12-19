@@ -14,30 +14,29 @@ export default class XPgTimelineBasic extends HTMLElement {
   @Part() $timeline: PgTimeline;
   @Part() $zoom: HTMLInputElement;
   @Part() $zoomValue: HTMLOutputElement;
-  @Part() $step: HTMLSelectElement;
+  @Part() $fps: HTMLSelectElement;
   @Part() $addLayer: HTMLButtonElement;
   @Part() $selected: HTMLElement;
   @Part() $event: HTMLElement;
 
   connectedCallback() {
-    // Units are milliseconds, a step of 40 is one frame at 25fps.
-    this.$timeline.formatTime = (ms) => `${(ms / 1000).toFixed(2)}s`;
+    // Whole frames at 24fps: 24 is a second.
     this.$timeline.layers = [{
       label: 'Background',
       keyframes: [
-        { start: 0, duration: 800 },
-        { start: 1200, duration: 400 },
+        { start: 0, duration: 24 },
+        { start: 36, duration: 12 },
       ]
     }, {
       label: 'Title',
       keyframes: [
-        { start: 160, duration: 480, label: 'Fade in' },
-        { start: 800, duration: 1200, label: 'Hold' },
+        { start: 6, duration: 18, label: 'Fade in' },
+        { start: 24, duration: 36, label: 'Hold' },
       ]
     }, {
       label: 'Icon',
       keyframes: [
-        { start: 400, duration: 240 },
+        { start: 12, duration: 6 },
       ]
     }];
 
@@ -50,8 +49,8 @@ export default class XPgTimelineBasic extends HTMLElement {
       this.$zoom.value = `${e.detail.zoom}`;
       this.$zoomValue.value = `${e.detail.zoom}rem`;
     });
-    this.$step.addEventListener('change', () => {
-      this.$timeline.step = Number(this.$step.value);
+    this.$fps.addEventListener('change', () => {
+      this.$timeline.fps = Number(this.$fps.value);
     });
     this.$addLayer.addEventListener('click', () => {
       this.$timeline.addLayer();

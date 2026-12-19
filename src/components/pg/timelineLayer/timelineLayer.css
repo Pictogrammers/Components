@@ -69,11 +69,11 @@
   text-overflow: ellipsis;
 }
 
-/* Minor line every step, major line every --pg-_timeline-major steps */
+/* Minor line every frame, major line every --pg-_timeline-major frames */
 [part=track] {
   position: relative;
   flex: 0 0 auto;
-  width: calc(var(--pg-_timeline-steps, 0) * var(--pg-_timeline-zoom, 1) * 1rem);
+  width: calc(var(--pg-_timeline-frames, 0) * var(--pg-_timeline-zoom, 1) * 1rem);
   outline: none;
   background-color: var(--pg-timeline-track-background, #FFFFFF);
   background-image:

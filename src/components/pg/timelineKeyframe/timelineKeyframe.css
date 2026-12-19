@@ -1,15 +1,15 @@
 /*
   Position and size come from units, never pixels:
-  left  = start / step * zoom (rem)
-  width = duration / step * zoom (rem)
-  so changing zoom or step on the timeline only updates one variable.
+  left  = start * zoom (rem), start in frames
+  width = duration * zoom (rem)
+  so changing zoom on the timeline only updates one variable.
 */
 :host {
   position: absolute;
   top: var(--pg-timeline-keyframe-inset, 0.25rem);
   bottom: var(--pg-timeline-keyframe-inset, 0.25rem);
-  left: calc(var(--pg-_timeline-start, 0) / var(--pg-_timeline-step, 40) * var(--pg-_timeline-zoom, 1) * 1rem);
-  width: calc(var(--pg-_timeline-duration, 0) / var(--pg-_timeline-step, 40) * var(--pg-_timeline-zoom, 1) * 1rem);
+  left: calc(var(--pg-_timeline-start, 0) * var(--pg-_timeline-zoom, 1) * 1rem);
+  width: calc(var(--pg-_timeline-duration, 0) * var(--pg-_timeline-zoom, 1) * 1rem);
   min-width: 0.25rem;
   box-sizing: border-box;
   outline: none;

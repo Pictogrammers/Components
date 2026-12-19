@@ -4,8 +4,8 @@ The `pg-timeline` is an interactive timeline of layers, each holding key frames 
 
 - Layers and key frames from a single data array
 - Drag layers up and down to reorder them
-- Drag to move, drag the edge handles to resize, snapped to whole steps
-- Context menus for adding and removing layers and key frames
+- Drag to move, drag the edge handles to resize, snapped to whole frames
+- Context menus for adding, duplicating and removing layers and key frames
 - Hover (or keyboard focus) shows a key frame's start and duration
 - Full keyboard support with a single tab stop
 
@@ -15,7 +15,7 @@ import PgTimeline, { TimelineKeyframeRef } from '@pictogrammers/components/pg/ti
 ```
 
 ```html
-<pg-timeline step="40" zoom="1"></pg-timeline>
+<pg-timeline fps="24" zoom="1"></pg-timeline>
 ```
 
 The timeline fills the height of its container and scrolls in both directions.
@@ -25,11 +25,11 @@ The timeline fills the height of its container and scrolls in both directions.
 | Props  | Default      | Description |
 | ------ | ------------ | ----------- |
 | layers | `[]`         | Layers and their key frames, see below |
-| step   | `40`         | Units in one step. Moves and resizes snap to whole steps |
-| zoom   | `1`          | Width of one step in `rem` |
+| fps    | `24`         | Frames per second. Moves and resizes snap to whole frames |
+| zoom   | `1`          | Width of one frame in `rem` |
 | label  | `'Timeline'` | Accessible name |
 
-`start` and `duration` are in units, so `step` decides what a unit means. For example with milliseconds, a `step` of `40` is one frame at 25fps. The ruler and key frames are placed with CSS from these values, so changing `zoom` or `step` does not re-render any key frame.
+`start` and `duration` are whole frames, so at 24fps a quarter second is 6 frames and a second is 24. Times show in seconds, and the ruler labels clean fractions of a second (1/8, 1/4 and 1/2 at 24fps; 1/10, 1/5 and 1/2 at 30fps) or whole seconds, whichever keeps labels apart at the zoom. Key frames are placed with CSS from these values, so changing `zoom` does not re-render any key frame.
 
 ## Data Shape
 
@@ -37,13 +37,13 @@ The timeline fills the height of its container and scrolls in both directions.
 this.$timeline.layers = [{
   label: 'Background',
   keyframes: [
-    { start: 0, duration: 800 },
-    { start: 1200, duration: 400 },
+    { start: 0, duration: 24 },   // the first second at 24fps
+    { start: 36, duration: 12 },  // 1.5s to 2s
   ]
 }, {
   label: 'Title',
   keyframes: [
-    { start: 160, duration: 480, label: 'Fade in' },
+    { start: 6, duration: 18, label: 'Fade in' },
   ]
 }];
 ```
@@ -55,8 +55,8 @@ type TimelineLayer = {
 };
 
 type TimelineKeyframe = {
-  start: number;      // units from the start of the timeline
-  duration: number;   // length in units
+  start: number;      // whole frames from the start of the timeline
+  duration: number;   // length in whole frames
   selected?: boolean; // managed by the timeline
   label?: string;     // optional text inside the key frame
 };
@@ -64,17 +64,17 @@ type TimelineKeyframe = {
 
 Key frame labels are optional. Users add, rename, or remove them by double clicking a key frame, the context menu, or <kbd>F2</kbd>. Saving an empty label deletes the `label` key.
 
-Key frames in a layer never overlap: moves stop at the neighboring key frame and resizing keeps at least one step. Other keys on layers and key frames are kept as is.
+Key frames in a layer never overlap: moves stop at the neighboring key frame, the start edge stops at the key frame before it, and resizing keeps at least one frame. Lengthening from the end edge pushes the key frames after it along as it reaches them (gaps close first), and shortening again lets them go back to where they were. Other keys on layers and key frames are kept as is.
 
-`layers` can also be changed directly and the timeline follows, for example `layers[0].keyframes.push({ start: 0, duration: 40 })` or `layers[0].keyframes[0].start = 80`.
+`layers` can also be changed directly and the timeline follows, for example `layers[0].keyframes.push({ start: 0, duration: 6 })` or `layers[0].keyframes[0].start = 12`.
 
 ## Format Time
 
-`formatTime` formats unit values for the tooltip, ruler and screen reader labels. It defaults to the plain number.
+`formatTime` formats frame counts for the tooltip, ruler and screen reader labels. It defaults to seconds at `fps` to at most three decimals (`0.25s`, `0.042s` for one frame at 24fps). Set it to `null` to go back to the default.
 
 ```typescript
-// Units are milliseconds
-this.$timeline.formatTime = (ms) => `${(ms / 1000).toFixed(2)}s`;
+// Frames instead of seconds
+this.$timeline.formatTime = (frames) => `${frames}f`;
 ```
 
 ## Events
@@ -86,9 +86,10 @@ Every event is dispatched after `layers` was updated. `layer` and `keyframe` in 
 | `select`      | `{ keyframes: TimelineKeyframeRef[] }` | Selection changed |
 | `add`         | `TimelineKeyframeRef` | Key frame added |
 | `remove`      | `{ keyframes: TimelineKeyframeRef[] }` | Key frames removed, indexes as they were before removal, highest first |
-| `move`        | `{ keyframes: TimelineKeyframeRef[], delta }` | Live, each step while dragging. `delta` is in units from where the drag started |
-| `resize`      | `{ keyframes: TimelineKeyframeRef[], edge, delta }` | Live, each step while resizing. `edge` is `'start'` or `'end'` |
-| `change`      | `{ type, keyframes: TimelineKeyframeChange[] }` | Once when a move or resize is done. `type` is `'move'` or `'resize'`; each key frame has `previousStart` and `previousDuration` for undo |
+| `duplicate`   | `TimelineDuplicate` | Key frame duplicated: the copy's `TimelineKeyframeRef`, plus `source` (the original) and `shifted` (later key frames moved to make room, each with `previousStart` and `previousDuration`) |
+| `move`        | `{ keyframes: TimelineKeyframeRef[], delta }` | Live, each frame while dragging. `delta` is in frames from where the drag started |
+| `resize`      | `{ keyframes: TimelineKeyframeRef[], edge, delta, pushed: TimelineKeyframeRef[] }` | Live, each frame while resizing. `edge` is `'start'` or `'end'`; `pushed` are the later key frames the end edge has moved along |
+| `change`      | `{ type, keyframes: TimelineKeyframeChange[] }` | Once when a move or resize is done. `type` is `'move'` or `'resize'`; each key frame has `previousStart` and `previousDuration` for undo. A resize lists the resized key frame first, then any it pushed |
 | `addlayer`    | `{ layerIndex, layer }` | Layer added |
 | `removelayer` | `{ layerIndex, layer }` | Layer removed |
 | `movelayer`   | `{ layerIndex, previousIndex, layer }` | Layer reordered, `layerIndex` is its new index |
@@ -132,8 +133,9 @@ this.$timeline.addEventListener('change', (e: any) => {
 | `addLayer(label?, index?)` | Add a layer (default `Layer N`, at the end). Returns its index. Dispatches `addlayer` |
 | `removeLayer(layerIndex)` | Remove a layer. Dispatches `removelayer` |
 | `moveLayer(layerIndex, toIndex)` | Move a layer to a new index. Returns `false` when nothing moved. Dispatches `movelayer` |
-| `addKeyframe(layerIndex, start, duration?)` | Add a key frame (default 4 steps long), shortened to fit before the next one. Returns its index, or `-1` when `start` is inside another key frame. Dispatches `add` |
+| `addKeyframe(layerIndex, start, duration?)` | Add a key frame (default `newKeyframeDuration`: a quarter second, at least 1 frame), shortened to fit before the next one. Returns its index, or `-1` when `start` is inside another key frame. Dispatches `add` |
 | `removeKeyframe(layerIndex, keyframeIndex)` | Remove a key frame. Dispatches `remove` |
+| `duplicateKeyframe(layerIndex, keyframeIndex)` | Copy a key frame's duration and label (no other keys) right after it, moving later key frames on the layer along by its duration. Returns the copy's index, or `-1`. Dispatches `duplicate` |
 | `renameKeyframe(layerIndex, keyframeIndex, label)` | Set a key frame's label, empty removes it. Returns `false` when unchanged. Dispatches `renamekeyframe` |
 | `zoomIn()` / `zoomOut()` | Next / previous zoom level (`0.25`, `0.5`, `0.75`, `1`, `1.25`, `1.5`, `2`, `3`, `4`), keeping the focused key frame (else the left edge) in place. Returns the new zoom. Dispatches `zoom` |
 | `resetZoom()` | Zoom back to `1`. Dispatches `zoom` |
@@ -147,7 +149,7 @@ this.$timeline.addEventListener('change', (e: any) => {
 | Drag a key frame | Move the selected key frames |
 | Double click a key frame | Add, rename, or remove its label |
 | Drag a selected key frame's edge | Resize from the start or end |
-| Double click an empty track | Add a key frame at that step |
+| Double click an empty track | Add a key frame at that frame |
 | Double click a layer's label | Rename the layer |
 | Drag a layer's label up or down | Reorder layers, a line shows where it lands. <kbd>Escape</kbd> cancels |
 | Right click a key frame, track, or label | Context menu |
@@ -167,10 +169,11 @@ The layers are a single tab stop. Each layer is a horizontal `listbox` of key fr
 | <kbd>Home</kbd> <kbd>End</kbd> | First / last key frame in the layer |
 | <kbd>Space</kbd> <kbd>Enter</kbd> | Select. With <kbd>Ctrl</kbd> toggle, with <kbd>Shift</kbd> add |
 | <kbd>Ctrl</kbd> + <kbd>A</kbd> | Select every key frame in the layer |
-| <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> | Move the selection one step |
-| <kbd>Alt</kbd> + <kbd>←</kbd> <kbd>→</kbd> | Shorten / lengthen by one step |
-| <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> | Move the start edge one step |
+| <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> | Move the selection one frame |
+| <kbd>Alt</kbd> + <kbd>←</kbd> <kbd>→</kbd> | Shorten / lengthen by one frame, pushing later key frames along |
+| <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> | Move the start edge one frame |
 | <kbd>Insert</kbd> | Add a key frame after this one |
+| <kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>D</kbd> | Duplicate this key frame, then select the copy |
 | <kbd>F2</kbd> | Add, rename, or remove the label |
 | <kbd>Delete</kbd> <kbd>Backspace</kbd> | Delete the selection |
 | <kbd>Escape</kbd> | Cancel a drag, else clear the selection |
@@ -205,7 +208,7 @@ On an empty layer's track, <kbd>Enter</kbd>, <kbd>Space</kbd> or <kbd>Insert</kb
 | `--pg-timeline-label-font-size` | `0.875rem` | Layer label text |
 | `--pg-timeline-track-background` | `#FFFFFF` | Track |
 | `--pg-timeline-major-color` | `rgba(69, 60, 79, 0.18)` | Grid line at each ruler label |
-| `--pg-timeline-minor-color` | `rgba(69, 60, 79, 0.06)` | Grid line at each step |
+| `--pg-timeline-minor-color` | `rgba(69, 60, 79, 0.06)` | Grid line at each frame |
 | `--pg-timeline-keyframe-background` | `#8E84A0` | Key frame |
 | `--pg-timeline-keyframe-hover-background` | `#6F6582` | Key frame hover |
 | `--pg-timeline-keyframe-border-color` | `#2F2836` | Key frame border |

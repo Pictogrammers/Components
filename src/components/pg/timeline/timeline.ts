@@ -11,9 +11,9 @@ import template from './timeline.html';
 import style from './timeline.css';
 
 export type TimelineKeyframe = {
-  /** Units from the start of the timeline. */
+  /** Whole frames from the start of the timeline. */
   start: number;
-  /** Length in units. */
+  /** Length in whole frames. */
   duration: number;
   selected?: boolean;
   /** Optional text drawn inside the key frame. */
@@ -39,6 +39,13 @@ export type TimelineKeyframeChange = TimelineKeyframeRef & {
   previousDuration: number;
 };
 
+export type TimelineDuplicate = TimelineKeyframeRef & {
+  /** The key frame that was copied. */
+  source: TimelineKeyframeRef;
+  /** Later key frames on the layer, moved along to make room. */
+  shifted: TimelineKeyframeChange[];
+};
+
 export type TimelineEdge = 'start' | 'end';
 
 export type TimelineSelectOptions = {
@@ -59,6 +66,8 @@ type Session = {
   mode: DragMode;
   items: SessionItem[];
   primary: SessionItem;
+  /** end: later key frames on the layer in time order, pushed along. */
+  pushed: SessionItem[];
   /** move: allowed delta range. start / end: allowed absolute range. */
   min: number;
   max: number;
@@ -91,19 +100,14 @@ type Target = {
   handle: TimelineEdge | null;
 };
 
-const defaultFormat = (value: number) => `${value}`;
-
-/** Steps of empty track kept after the last key frame. */
-const TRAILING_STEPS = 10;
-/** Duration in steps of a key frame added from the UI. */
-const NEW_KEYFRAME_STEPS = 4;
+const DEFAULT_FPS = 24;
 /** Ruler labels are at least this many rem apart. */
 const MIN_LABEL_SPACING = 4;
 /** Pixels a layer label moves before a click becomes a drag. */
 const LAYER_DRAG_THRESHOLD = 4;
 /** Pixels from the top / bottom edge that scroll while dragging a layer. */
 const AUTO_SCROLL_EDGE = 24;
-/** Zoom levels (rem per step) for Ctrl + / Ctrl -. */
+/** Zoom levels (rem per frame) for Ctrl + / Ctrl -. */
 const ZOOM_LEVELS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 const DEFAULT_ZOOM = 1;
 
@@ -118,9 +122,12 @@ const raf = (callback: () => void) => typeof requestAnimationFrame === 'function
 })
 export default class PgTimeline extends HTMLElement {
   @Prop() layers: TimelineLayer[] = [];
-  /** Units in one step. Moves and resizes snap to whole steps. */
-  @Prop() step: number = 40;
-  /** Width of one step in rem. */
+  /**
+   * Frames per second. Key frames start and last whole frames, so moves and
+   * resizes snap to one frame. Times show in seconds.
+   */
+  @Prop() fps: number = DEFAULT_FPS;
+  /** Width of one frame in rem. */
   @Prop() zoom: number = 1;
   /** Accessible name of the timeline. */
   @Prop() label: string = 'Timeline';
@@ -140,10 +147,11 @@ export default class PgTimeline extends HTMLElement {
   @Part() $tooltipStart: HTMLElement;
   @Part() $tooltipDuration: HTMLElement;
 
-  #formatTime: (value: number) => string = defaultFormat;
+  #formatTime: (value: number) => string = this.#secondsFormat();
+  #customFormat: ((value: number) => string) | null = null;
   #session: Session | null = null;
   #layerSession: LayerSession | null = null;
-  #steps = 0;
+  #length = 0;
   #frame = 0;
   #tabStop: HTMLElement | null = null;
   #hover: PgTimelineKeyframe | null = null;
@@ -153,14 +161,26 @@ export default class PgTimeline extends HTMLElement {
   #resizeObserver: ResizeObserver | null = null;
 
   /**
-   * Formats unit values for the tooltip, ruler and screen reader labels.
+   * Formats frame counts for the tooltip, ruler and screen reader labels.
+   * Defaults to seconds at `fps`, e.g. `0.25s`; set null to go back to it.
    * Not a @Prop as it holds a function rather than renderable data.
    */
-  get formatTime() {
+  get formatTime(): (value: number) => string {
     return this.#formatTime;
   }
-  set formatTime(value: (value: number) => string) {
-    this.#formatTime = value ?? defaultFormat;
+  set formatTime(value: ((value: number) => string) | null) {
+    this.#customFormat = value ?? null;
+    this.#applyFormat();
+  }
+
+  /** Seconds to at most three decimals: 6 frames at 24fps is `0.25s`. */
+  #secondsFormat() {
+    const fps = this.#fps;
+    return (frames: number) => `${+(frames / fps).toFixed(3)}s`;
+  }
+
+  #applyFormat() {
+    this.#formatTime = this.#customFormat ?? this.#secondsFormat();
     if (this.$layers) {
       for (const $layer of this.$layers.children) {
         ($layer as PgTimelineLayer).formatTime = this.#formatTime;
@@ -171,6 +191,8 @@ export default class PgTimeline extends HTMLElement {
   }
 
   connectedCallback() {
+    // fps may have been set since the field was initialized.
+    this.#formatTime = this.#customFormat ?? this.#secondsFormat();
     this.$layers.addEventListener('keyframeextent', (e) => {
       e.stopPropagation();
       this.#schedule();
@@ -222,10 +244,12 @@ export default class PgTimeline extends HTMLElement {
   }
 
   render(changes: Record<string, boolean>) {
-    if (changes.step || changes.zoom) {
-      this.style.setProperty('--pg-_timeline-step', `${this.#step}`);
+    if (changes.fps && !this.#customFormat) {
+      this.#applyFormat();
+    }
+    if (changes.fps || changes.zoom) {
       this.style.setProperty('--pg-_timeline-zoom', `${this.#zoom}`);
-      this.#steps = -1;
+      this.#length = -1;
       this.#updateExtent();
       this.#updateTooltip();
     }
@@ -333,8 +357,8 @@ export default class PgTimeline extends HTMLElement {
   }
 
   /**
-   * Add a key frame at `start` (units). The duration (default 4 steps) is
-   * shortened to fit before the next key frame. Returns the new index, or
+   * Add a key frame at `start` (frames). The duration (default a quarter
+   * second, see `newKeyframeDuration`) is shortened to fit before the next key frame. Returns the new index, or
    * -1 when `start` is inside another key frame. Dispatches `add`.
    */
   addKeyframe(layerIndex: number, start: number, duration?: number): number {
@@ -346,7 +370,7 @@ export default class PgTimeline extends HTMLElement {
     const at = Math.max(0, start);
     const gap = this.#gapAt(layerIndex, at);
     if (gap === null) { return -1; }
-    const length = Math.min(duration ?? this.#step * NEW_KEYFRAME_STEPS, gap.end - at);
+    const length = Math.min(duration ?? this.newKeyframeDuration, gap.end - at);
     if (!(length > 0)) { return -1; }
     const raw = getProxyValue(layer.keyframes) as TimelineKeyframe[];
     let keyframeIndex = raw.findIndex((k) => k.start > at);
@@ -358,6 +382,50 @@ export default class PgTimeline extends HTMLElement {
       detail: this.#ref(layerIndex, keyframeIndex)
     }));
     return keyframeIndex;
+  }
+
+  /**
+   * Duplicate a key frame. The copy has its duration and label (no other
+   * keys) and goes right after it; later key frames on the layer move along
+   * by its duration to make room. Returns the copy's index, or -1.
+   * Dispatches `duplicate`.
+   */
+  duplicateKeyframe(layerIndex: number, keyframeIndex: number): number {
+    if (!this.#keyframe(layerIndex, keyframeIndex)) { return -1; }
+    const layer = this.layers[layerIndex];
+    const raw = getProxyValue(layer.keyframes) as TimelineKeyframe[];
+    const source = raw[keyframeIndex];
+    const start = source.start + source.duration;
+    const { duration } = source;
+    // Make room: everything from the copy's start on moves along.
+    const shifted: { keyframe: TimelineKeyframe; previousStart: number }[] = [];
+    raw.forEach((keyframe, i) => {
+      if (keyframe !== source && keyframe.start >= start) {
+        shifted.push({ keyframe, previousStart: keyframe.start });
+        this.#keyframe(layerIndex, i).start = keyframe.start + duration;
+      }
+    });
+    let index = raw.findIndex((k) => k.start > start);
+    if (index === -1) {
+      index = raw.length;
+    }
+    layer.keyframes.splice(index, 0, {
+      start,
+      duration,
+      ...(source.label ? { label: source.label } : {}),
+    });
+    this.dispatchEvent(new CustomEvent('duplicate', {
+      detail: {
+        ...this.#ref(layerIndex, index),
+        source: this.#ref(layerIndex, raw.indexOf(source)),
+        shifted: shifted.map(({ keyframe, previousStart }) => ({
+          ...this.#ref(layerIndex, raw.indexOf(keyframe)),
+          previousStart,
+          previousDuration: keyframe.duration,
+        })),
+      } as TimelineDuplicate
+    }));
+    return index;
   }
 
   /** Remove one key frame. Dispatches `remove`. */
@@ -404,7 +472,7 @@ export default class PgTimeline extends HTMLElement {
     return this.#setZoom(next ?? current);
   }
 
-  /** Zoom back to 1rem per step. Returns the new zoom. Dispatches `zoom`. */
+  /** Zoom back to 1rem per frame. Returns the new zoom. Dispatches `zoom`. */
   resetZoom(): number {
     return this.#setZoom(DEFAULT_ZOOM);
   }
@@ -416,14 +484,14 @@ export default class PgTimeline extends HTMLElement {
   #setZoom(zoom: number): number {
     const previousZoom = this.#zoom;
     if (zoom === previousZoom) { return zoom; }
-    const previousPx = this.#pxPerStep();
+    const previousPx = this.#pxPerFrame();
     const focused = this.#focused?.isConnected ? this.#focused : null;
     const scrollLeft = this.$scroll.scrollLeft;
-    // Anchor in steps, and its offset from the left of the view in px.
-    const anchor = focused ? focused.start / this.#step : scrollLeft / previousPx;
+    // Anchor in frames, and its offset from the left of the view in px.
+    const anchor = focused ? focused.start : scrollLeft / previousPx;
     const offset = anchor * previousPx - scrollLeft;
     this.zoom = zoom;
-    this.$scroll.scrollLeft = Math.max(0, anchor * this.#pxPerStep() - offset);
+    this.$scroll.scrollLeft = Math.max(0, anchor * this.#pxPerFrame() - offset);
     this.#positionTooltip();
     this.dispatchEvent(new CustomEvent('zoom', {
       detail: { zoom, previousZoom }
@@ -462,15 +530,20 @@ export default class PgTimeline extends HTMLElement {
 
   // --- Data helpers ---
 
-  get #step() {
-    return this.step > 0 ? this.step : 40;
+  /** Frames in a key frame added from the UI: a quarter second, at least 1. */
+  get newKeyframeDuration() {
+    return Math.max(1, Math.round(this.#fps / 4));
+  }
+
+  get #fps() {
+    return this.fps > 0 ? this.fps : DEFAULT_FPS;
   }
 
   get #zoom() {
     return this.zoom > 0 ? this.zoom : 1;
   }
 
-  #pxPerStep() {
+  #pxPerFrame() {
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
     return rem * this.#zoom;
   }
@@ -589,15 +662,23 @@ export default class PgTimeline extends HTMLElement {
     });
     const primary = item(layerIndex, keyframeIndex);
     if (mode !== 'move') {
-      // Resize a single key frame between its neighbors.
+      // Resize a single key frame. The start edge stops at the key frame
+      // before it; the end edge pushes the ones after it along.
       const keyframe = layers[layerIndex].keyframes[keyframeIndex];
       const before = this.#gapAt(layerIndex, primary.start, new Set([keyframe]));
+      const end = primary.start + primary.duration;
+      const pushed = mode === 'end'
+        ? this.#timeOrder(layerIndex)
+          .filter((ki) => ki !== keyframeIndex && layers[layerIndex].keyframes[ki].start >= end)
+          .map((ki) => item(layerIndex, ki))
+        : [];
       return {
         mode,
         items: [primary],
         primary,
+        pushed,
         min: Math.min(before?.start ?? 0, primary.start),
-        max: Math.max(before?.end ?? Infinity, primary.start + primary.duration),
+        max: mode === 'end' ? Infinity : Math.max(before?.end ?? Infinity, end),
         delta: 0,
       };
     }
@@ -619,12 +700,12 @@ export default class PgTimeline extends HTMLElement {
       max = Math.min(max, gap.end - (i.start + i.duration));
     }
     // Overlapping data should never push a key frame on its own.
-    return { mode, items, primary, min: Math.min(min, 0), max: Math.max(max, 0), delta: 0 };
+    return { mode, items, primary, pushed: [], min: Math.min(min, 0), max: Math.max(max, 0), delta: 0 };
   }
 
   #clamp(session: Session, delta: number): number {
     const { primary, min, max } = session;
-    const minDuration = Math.min(this.#step, primary.duration);
+    const minDuration = Math.min(1, primary.duration);
     switch (session.mode) {
       case 'move':
         return Math.max(min, Math.min(max, delta));
@@ -640,7 +721,7 @@ export default class PgTimeline extends HTMLElement {
     }
   }
 
-  /** Apply a delta (units) from the session's origin. True if it changed. */
+  /** Apply a delta (frames) from the session's origin. True if it changed. */
   #update(session: Session, requested: number): boolean {
     const delta = this.#clamp(session, requested);
     if (delta === session.delta) { return false; }
@@ -663,20 +744,48 @@ export default class PgTimeline extends HTMLElement {
       }));
     } else {
       this.dispatchEvent(new CustomEvent('resize', {
-        detail: { keyframes: refs, edge: session.mode, delta }
+        detail: { keyframes: refs, edge: session.mode, delta, pushed: this.#push(session) }
       }));
     }
     this.#updateTooltip();
     return true;
   }
 
+  /**
+   * Place the key frames after a resized one: each at its own start, or
+   * right after the one before it when that has grown into it. Shrinking
+   * lets them go back. Returns the ones away from their own start.
+   */
+  #push(session: Session): TimelineKeyframeRef[] {
+    const { primary } = session;
+    let edge = primary.start + this.#rawLayers()[primary.layerIndex].keyframes[primary.keyframeIndex].duration;
+    const moved: TimelineKeyframeRef[] = [];
+    for (const item of session.pushed) {
+      const start = Math.max(item.start, edge);
+      const keyframe = this.#keyframe(item.layerIndex, item.keyframeIndex);
+      if (keyframe.start !== start) {
+        keyframe.start = start;
+      }
+      if (start !== item.start) {
+        moved.push(this.#ref(item.layerIndex, item.keyframeIndex));
+      }
+      edge = start + item.duration;
+    }
+    return moved;
+  }
+
   #commit(session: Session) {
     if (session.delta === 0) { return; }
-    const keyframes: TimelineKeyframeChange[] = session.items.map((item) => ({
-      ...this.#ref(item.layerIndex, item.keyframeIndex),
-      previousStart: item.start,
-      previousDuration: item.duration,
-    }));
+    const raw = this.#rawLayers();
+    // Resized key frames, then any they pushed along.
+    const pushed = session.pushed
+      .filter((item) => raw[item.layerIndex].keyframes[item.keyframeIndex].start !== item.start);
+    const keyframes: TimelineKeyframeChange[] = [...session.items, ...pushed]
+      .map((item) => ({
+        ...this.#ref(item.layerIndex, item.keyframeIndex),
+        previousStart: item.start,
+        previousDuration: item.duration,
+      }));
     this.dispatchEvent(new CustomEvent('change', {
       detail: { type: session.mode === 'move' ? 'move' : 'resize', keyframes }
     }));
@@ -713,10 +822,10 @@ export default class PgTimeline extends HTMLElement {
     return null;
   }
 
-  /** Step under the pointer on a layer's track, in units. */
-  #unitsAt(layer: PgTimelineLayer, clientX: number) {
+  /** Frame under the pointer on a layer's track. */
+  #frameAt(layer: PgTimelineLayer, clientX: number) {
     const rect = layer.$track.getBoundingClientRect();
-    return Math.max(0, Math.floor((clientX - rect.left) / this.#pxPerStep())) * this.#step;
+    return Math.max(0, Math.floor((clientX - rect.left) / this.#pxPerFrame()));
   }
 
   #handlePointerDown(e: PointerEvent) {
@@ -780,8 +889,8 @@ export default class PgTimeline extends HTMLElement {
     }
     const session = this.#session;
     if (!session || session.pointerId !== e.pointerId) { return; }
-    const steps = Math.round((e.clientX - session.originX!) / this.#pxPerStep());
-    if (this.#update(session, steps * this.#step)) {
+    const frames = Math.round((e.clientX - session.originX!) / this.#pxPerFrame());
+    if (this.#update(session, frames)) {
       session.collapse = false;
     }
   }
@@ -926,7 +1035,7 @@ export default class PgTimeline extends HTMLElement {
     } else if (target.kind === 'label') {
       this.#rename(target.layerIndex);
     } else {
-      this.#addAndFocus(target.layerIndex, this.#unitsAt(target.layer, e.clientX));
+      this.#addAndFocus(target.layerIndex, this.#frameAt(target.layer, e.clientX));
     }
   }
 
@@ -940,6 +1049,16 @@ export default class PgTimeline extends HTMLElement {
     this.focusKeyframe(layerIndex, keyframeIndex);
     const keyframe = this.#keyframe(layerIndex, keyframeIndex);
     this.#announce(`Key frame added, start ${this.#formatTime(keyframe.start)}, duration ${this.#formatTime(keyframe.duration)}`);
+  }
+
+  /** Duplicate a key frame, then select and focus the copy. */
+  #duplicateAndFocus(layerIndex: number, keyframeIndex: number) {
+    const index = this.duplicateKeyframe(layerIndex, keyframeIndex);
+    if (index === -1) { return; }
+    this.#selectOnly(layerIndex, index);
+    this.focusKeyframe(layerIndex, index);
+    const keyframe = this.#keyframe(layerIndex, index);
+    this.#announce(`Key frame duplicated, start ${this.#formatTime(keyframe.start)}`);
   }
 
   /** Start of the free space after a key frame, or after the layer's last. */
@@ -990,7 +1109,7 @@ export default class PgTimeline extends HTMLElement {
       const keyboard = x !== e.clientX || y !== e.clientY;
       const at = keyboard
         ? this.#startAfter(target.layerIndex)
-        : this.#unitsAt(target.layer, e.clientX);
+        : this.#frameAt(target.layer, e.clientX);
       this.#openLayerMenu(target, x, y, at);
     }
   }
@@ -1005,6 +1124,7 @@ export default class PgTimeline extends HTMLElement {
     const after = this.#startAfter(layerIndex, keyframeIndex);
     const result = await this.#menu(target.keyframe!, x, y, [
       { label: 'Add Key Frame After', value: 'add', type: PgMenuItem, disabled: this.#gapAt(layerIndex, after) === null },
+      { label: 'Duplicate Key Frame', value: 'duplicate', type: PgMenuItem },
       { label: keyframe.label ? 'Rename Key Frame…' : 'Add Label…', value: 'rename', type: PgMenuItem },
       { label: 'Select All in Layer', value: 'selectLayer', type: PgMenuItem },
       { type: PgMenuDivider },
@@ -1013,6 +1133,9 @@ export default class PgTimeline extends HTMLElement {
     switch (result?.value) {
       case 'add':
         this.#addAndFocus(layerIndex, after);
+        break;
+      case 'duplicate':
+        this.#duplicateAndFocus(layerIndex, keyframeIndex);
         break;
       case 'rename':
         this.#promptKeyframeLabel(layerIndex, keyframeIndex);
@@ -1027,7 +1150,7 @@ export default class PgTimeline extends HTMLElement {
   }
 
   /**
-   * Layer menu from the label or the track. `at` (units) is where a key
+   * Layer menu from the label or the track. `at` (frames) is where a key
    * frame is added, defaulting to after the layer's last key frame.
    */
   async #openLayerMenu(target: Target, x: number, y: number, at?: number) {
@@ -1230,7 +1353,7 @@ export default class PgTimeline extends HTMLElement {
         this.#selectOnly(layerIndex, keyframeIndex);
       }
       const session = this.#createSession(mode, layerIndex, keyframeIndex);
-      if (this.#update(session, horizontal * this.#step)) {
+      if (this.#update(session, horizontal)) {
         this.#commit(session);
         this.#announce(`Start ${this.#formatTime(keyframe.start)}, duration ${this.#formatTime(keyframe.duration)}`);
       } else {
@@ -1279,6 +1402,14 @@ export default class PgTimeline extends HTMLElement {
       case 'A':
         if (e.ctrlKey || e.metaKey) {
           this.selectLayer(layerIndex);
+          return true;
+        }
+        return false;
+      case 'd':
+      case 'D':
+        // Instead of the browser's bookmark shortcut.
+        if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+          this.#duplicateAndFocus(layerIndex, keyframeIndex);
           return true;
         }
         return false;
@@ -1501,9 +1632,8 @@ export default class PgTimeline extends HTMLElement {
     });
   }
 
-  /** Track length: the last key frame plus padding, at least the viewport. */
+  /** Track length: the last key frame plus a second, at least the viewport. */
   #updateExtent() {
-    const step = this.#step;
     let end = 0;
     for (const layer of this.#rawLayers()) {
       for (const keyframe of layer.keyframes ?? []) {
@@ -1511,24 +1641,38 @@ export default class PgTimeline extends HTMLElement {
       }
     }
     const visible = this.$scroll.clientWidth - this.$corner.offsetWidth;
-    const steps = Math.max(
+    const length = Math.max(
       1,
-      Math.ceil(end / step) + TRAILING_STEPS,
-      Math.ceil(visible / this.#pxPerStep())
+      Math.ceil(end) + Math.ceil(this.#fps),
+      Math.ceil(visible / this.#pxPerFrame())
     );
-    if (steps === this.#steps) { return; }
-    this.#steps = steps;
-    this.style.setProperty('--pg-_timeline-steps', `${steps}`);
+    if (length === this.#length) { return; }
+    this.#length = length;
+    this.style.setProperty('--pg-_timeline-frames', `${length}`);
     this.#renderRuler();
   }
 
-  /** Ruler label interval in steps: 1, 2, 5, 10, 20, 50... */
+  /**
+   * Ruler label interval in frames: the shortest that keeps labels apart.
+   * Under a second only fractions that are whole frames with a short
+   * decimal (3, 6 and 12 frames at 24fps: 1/8, 1/4 and 1/2 second), then
+   * 1, 2, 5, 10, 20, 50... seconds.
+   */
   #labelEvery() {
     const minimum = MIN_LABEL_SPACING / this.#zoom;
+    const fps = this.#fps;
+    if (Number.isInteger(fps)) {
+      for (let frames = 1; frames < fps; frames++) {
+        if (frames >= minimum && fps % frames === 0 && (frames * 1000) % fps === 0) {
+          return frames;
+        }
+      }
+    }
     for (let magnitude = 1; ; magnitude *= 10) {
       for (const factor of [1, 2, 5]) {
-        if (factor * magnitude >= minimum) {
-          return factor * magnitude;
+        const frames = Math.ceil(factor * magnitude * fps);
+        if (frames >= minimum) {
+          return frames;
         }
       }
     }
@@ -1538,10 +1682,10 @@ export default class PgTimeline extends HTMLElement {
     const every = this.#labelEvery();
     this.style.setProperty('--pg-_timeline-major', `${every}`);
     const fragment = document.createDocumentFragment();
-    for (let i = 0; i < this.#steps; i += every) {
+    for (let i = 0; i < this.#length; i += every) {
       const $label = document.createElement('span');
       $label.style.setProperty('--pg-_timeline-tick', `${i}`);
-      $label.textContent = this.#formatTime(i * this.#step);
+      $label.textContent = this.#formatTime(i);
       fragment.append($label);
     }
     this.$ruler.replaceChildren(fragment);
