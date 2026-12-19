@@ -1986,6 +1986,14 @@ export default class PgInputPixelEditor extends HTMLElement {
       element.classList.toggle('removing', dragging && drag.removing);
       element.dataset.index = `${index}`;
       element.style[horizontal ? 'top' : 'left'] = gridLineToCss(Math.max(0, Math.min(max, position)));
+      if (editing) {
+        // Its offset from its edge, past the right (or bottom) ruler.
+        const offset = document.createElement('span');
+        offset.className = 'offset';
+        offset.textContent = `${guide.offset}`;
+        offset.title = `${guide.offset} from the ${guide.edge} edge. Drag, or select and use the arrow keys.`;
+        element.append(offset);
+      }
       children.push(element);
     });
     const side = this.#namedLineSide === 'auto' ? this.#autoLineSide : this.#namedLineSide;

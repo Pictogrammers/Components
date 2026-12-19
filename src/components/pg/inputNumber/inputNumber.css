@@ -56,32 +56,78 @@
 
 [part=layout] {
   display: grid;
-  grid-template-columns: 1fr auto auto;
+  grid-template-columns: 1fr auto;
   gap: var(--pg-input-number-gap, 0);
 }
 
-[part=input]:has(+ [part=buttonMinus]) {
-  border-right: 0;
-  border-top-right-radius: var(--pg-input-number-minus-border-radius, var(--pg-input-number-minus-border-top-right-radius, 0));
-  border-bottom-right-radius: var(--pg-input-number-minus-border-radius, var(--pg-input-number-minus-border-top-right-radius, 0));;
+/* The button column joins the input's right edge */
+[part=input]:has(+ [part=buttons]) {
+  border-start-end-radius: var(--pg-input-number-input-end-radius, 0);
+  border-end-end-radius: var(--pg-input-number-input-end-radius, 0);
 }
 
+/*
+  Plus on top, minus below, together as tall as the input. Size containment
+  keeps the buttons (line-height, icons) from making the row taller: the
+  column takes its height from the input and splits it in half.
+*/
+[part=buttons] {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  width: var(--pg-input-number-buttons-width, 1.5rem);
+  contain: size;
+  margin-inline-start: -1px;
+}
+
+[part=buttonPlus],
 [part=buttonMinus] {
-  --pg-button-border-radius: var(--pg-input-number-minus-border-radius, var(--pg-input-number-minus-border-top-right-radius, 0));;
-  margin-left: -1px;
-  --pg-button-padding-inline: var(--pg-input-number-minus-padding-inline, unset);
-  --pg-button-padding-block: var(--pg-input-number-minus-padding-block, unset);
+  display: flex;
+  width: auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+[part=buttonPlus]::part(button),
+[part=buttonMinus]::part(button) {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  justify-content: center;
+  align-items: center;
+}
+
+/* Icons scale down to fit half the input's height */
+[part=buttons] pg-icon {
+  width: 100%;
+  height: 100%;
+  max-width: var(--pg-input-number-icon-size, 1rem);
+  max-height: var(--pg-input-number-icon-size, 1rem);
+  --pg-icon-width: 100%;
+  --pg-icon-height: 100%;
 }
 
 [part=buttonPlus] {
   --pg-button-border-radius: var(
     --pg-input-number-plus-border-radius,
-    var(--pg-input-number-plus-border-top-right-radius, 0)
-    var(--pg-input-number-plus-border-bottom-right-radius, 0.25rem)
-    var(--pg-input-number-plus-border-bottom-left-radius, 0.25rem)
     var(--pg-input-number-plus-border-top-left-radius, 0)
+    var(--pg-input-number-plus-border-top-right-radius, 0.125rem)
+    var(--pg-input-number-plus-border-bottom-right-radius, 0)
+    var(--pg-input-number-plus-border-bottom-left-radius, 0)
   );
-  margin-left: -1px;
-  --pg-button-padding-inline: var(--pg-input-number-plus-padding-inline, unset);
-  --pg-button-padding-block: var(--pg-input-number-plus-padding-block, unset);
+  --pg-button-padding-inline: var(--pg-input-number-plus-padding-inline, 0);
+  --pg-button-padding-block: var(--pg-input-number-plus-padding-block, 0);
+}
+
+[part=buttonMinus] {
+  --pg-button-border-radius: var(
+    --pg-input-number-minus-border-radius,
+    var(--pg-input-number-minus-border-top-left-radius, 0)
+    var(--pg-input-number-minus-border-top-right-radius, 0)
+    var(--pg-input-number-minus-border-bottom-right-radius, 0.125rem)
+    var(--pg-input-number-minus-border-bottom-left-radius, 0)
+  );
+  --pg-button-padding-inline: var(--pg-input-number-minus-padding-inline, 0);
+  --pg-button-padding-block: var(--pg-input-number-minus-padding-block, 0);
+  /* Share the border between the two buttons */
+  margin-top: -1px;
 }

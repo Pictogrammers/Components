@@ -76,4 +76,13 @@ describe('pg-input-number', () => {
     expect($input.placeholder).toEqual('Hello World!');
   });
 
+  it('should stack plus above minus after the input', () => {
+    const component = selectComponent<PgInputNumber>(PG_INPUT_NUMBER);
+    const { $input, $buttonPlus, $buttonMinus } = component;
+    const $buttons = $input.nextElementSibling as HTMLElement;
+    expect($buttons.getAttribute('part')).toBe('buttons');
+    // Tab order matches the visual order: plus, then minus.
+    expect([...$buttons.children]).toEqual([$buttonPlus, $buttonMinus]);
+  });
+
 });

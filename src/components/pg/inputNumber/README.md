@@ -30,6 +30,25 @@ this.$input.addEventListener('input', (e: any) => {
 | max         |          | Default `Number.MAX_SAFE_INTEGER` |
 | placeholder |          | Placeholder text |
 
+## Layout
+
+The plus and minus buttons are stacked on the right of the input, plus on top. Together they are as tall as the input, so they never make the field taller, and the icons scale to fit.
+
+## CSS Custom Properties
+
+| Property | Default | Description |
+| -------- | ------- | ----------- |
+| `--pg-input-number-buttons-width` | `1.5rem` | Width of the button column |
+| `--pg-input-number-icon-size` | `1rem` | Largest size of the plus / minus icons |
+| `--pg-input-number-gap` | `0` | Space between the input and the buttons |
+| `--pg-input-number-input-end-radius` | `0` | Right corners of the input, next to the buttons |
+| `--pg-input-number-plus-border-radius` | `0 0.125rem 0 0` | Plus button corners, or set `--pg-input-number-plus-border-{top-left,top-right,bottom-right,bottom-left}-radius` |
+| `--pg-input-number-minus-border-radius` | `0 0 0.125rem 0` | Minus button corners, or set `--pg-input-number-minus-border-{top-left,top-right,bottom-right,bottom-left}-radius` |
+| `--pg-input-number-plus-padding-inline` / `-block` | `0` | Plus button padding |
+| `--pg-input-number-minus-padding-inline` / `-block` | `0` | Minus button padding |
+| `--pg-input-number-border-color` | `#453C4F` | Input border |
+| `--pg-input-number-padding-inline` / `-block` | `0.5rem` / `0.25rem` | Input padding |
+
 ## Events
 
 | Events     | Tested   | Description |

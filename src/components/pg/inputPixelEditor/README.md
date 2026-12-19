@@ -422,7 +422,7 @@ this.$input.addEventListener('namedlinechange', (e: any) => {
 `setGridEditing(true)` turns drawing off (including the hover preview, so moving over the canvas doesn't redraw it) and shows:
 
 - A ruler along each edge. Drag from one into the canvas to add a guide relative to that edge, or click it to add one a line in.
-- Guides that can be dragged. Dropping one on (or past) an edge removes it.
+- Guides that can be dragged. Dropping one on (or past) an edge removes it. Each shows its offset from its edge, in the guide color: right of the canvas for horizontal guides, below it for vertical ones. The label drags the guide too.
 - A triangle handle with the label and value at the end of each named line. Drag it to move the line, from `0` to `height`. Handles of lines too close to fit one above the other sit side by side. Handles sit on the left unless the nearest scroll container (or page) would cut them off there; see `setNamedLineSide()`.
 
 Click a guide or handle to select it, then use the keys below. Clicking the canvas deselects it.

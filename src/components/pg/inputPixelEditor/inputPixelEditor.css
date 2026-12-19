@@ -191,6 +191,45 @@ path.hide {
   box-shadow: none;
 }
 
+/* A guide's offset from its edge, styled like a named line's label. */
+[part="grid"] .guide .offset {
+  position: absolute;
+  padding: 2px 4px;
+  border-radius: 2px;
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--pg-guide-color);
+  background: rgb(255 255 255 / 0.9);
+  box-shadow: 0 0 0 1px var(--pg-guide-color);
+  user-select: none;
+}
+
+/* Right of the canvas, past the right ruler. */
+[part="grid"] .guide.horizontal .offset {
+  left: calc(100% + 14px);
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+/* Below the canvas, past the bottom ruler, to the right of the line. */
+[part="grid"] .guide.vertical .offset {
+  top: calc(100% + 14px);
+  left: 4px;
+}
+
+[part="grid"] .guide:hover .offset,
+[part="grid"] .guide.selected .offset {
+  /* Over neighbors' labels. */
+  z-index: 1;
+  color: #fff;
+  background: var(--pg-guide-color);
+}
+
+[part="grid"] .guide.removing .offset {
+  opacity: 0.35;
+}
+
 .line {
   position: absolute;
   left: 0;
