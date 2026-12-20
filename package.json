@@ -1,7 +1,7 @@
 {
   "name": "@pictogrammers/components",
   "type": "module",
-  "version": "0.6.11",
+  "version": "0.6.12",
   "license": "MIT",
   "author": "Austin Andrews",
   "files": [
