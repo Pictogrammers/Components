@@ -1,6 +1,8 @@
 import { Component, Part, Prop } from '@pictogrammers/element';
 
 import PgMenuItem from '../menuItem/menuItem';
+// Registers pg-icon: the template waits for it before connecting
+import '../icon/icon';
 import PgIcon from '../icon/icon';
 import PgOverlayMenu from '../overlayMenu/overlayMenu';
 
@@ -30,6 +32,11 @@ export default class PgButtonMenu extends HTMLElement {
 
   connectedCallback() {
     this.$button.addEventListener('click', this.#handleClick.bind(this));
+  }
+
+  // The menu returns focus to its source (this element) on Escape and Tab
+  focus(options?: FocusOptions) {
+    this.$button.focus(options);
   }
 
   render(changes) {

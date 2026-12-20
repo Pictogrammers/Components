@@ -16,11 +16,13 @@ export default class XPgMenuBasic extends HTMLElement {
   connectedCallback() {
     this.$menu.items = [{
       label: 'Item 1',
-      value: 'item1'
+      value: 'item1',
+      checked: false
     },
     {
       label: 'Item 2',
-      value: 'item2'
+      value: 'item2',
+      checked: false
     },
     {
       type: PgMenuDivider
@@ -30,7 +32,8 @@ export default class XPgMenuBasic extends HTMLElement {
       value: 'item3',
       items: [{
         label: 'Item 4',
-        value: 'item4'
+        value: 'item4',
+        checked: false
       }]
     }];
     this.$menu.addEventListener('select', this.#handleSelect.bind(this));

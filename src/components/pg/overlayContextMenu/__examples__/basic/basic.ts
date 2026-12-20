@@ -57,19 +57,22 @@ export default class XPgOverlayContextMenuBasic extends HTMLElement {
           value: 'left',
           icon: IconLeft,
           type: PgMenuItemIcon,
-          checked: true
+          checked: true,
+          radio: true
       }, {
           label: 'Center',
           value: 'center',
           icon: IconCenter,
           type: PgMenuItemIcon,
-          checked: false
+          checked: false,
+          radio: true
       }, {
           label: 'Right',
           value: 'right',
           icon: IconRight,
           type: PgMenuItemIcon,
-          checked: false
+          checked: false,
+          radio: true
       }]
     }];
     const result = await PgOverlayContextMenu.open({

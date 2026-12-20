@@ -1,5 +1,7 @@
 import { Component, Part, Prop } from '@pictogrammers/element';
 
+// Registers pg-menu: the template waits for it before connecting
+import '../menu/menu';
 import PgMenu from '../menu/menu';
 import PgOverlay from '../overlay/overlay';
 

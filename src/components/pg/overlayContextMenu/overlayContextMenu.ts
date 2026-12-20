@@ -1,6 +1,9 @@
 import { Component, Part, Prop } from '@pictogrammers/element';
 
+import '../inputText/inputText';
 import PgInputText from '../inputText/inputText';
+// Registers pg-menu: the template waits for it before connecting
+import '../menu/menu';
 import PgMenu from '../menu/menu';
 import PgOverlay from '../overlay/overlay';
 
@@ -90,6 +93,10 @@ export default class PgOverlayContextMenu extends PgOverlay {
     if (e.key === 'ArrowDown') {
       this.$menu.focus(0);
       e.preventDefault();
+    } else if (e.key === 'Tab') {
+      // Like Tab on an item: close, and let Tab continue from the source
+      this.close();
+      this.source?.focus();
     }
   }
 

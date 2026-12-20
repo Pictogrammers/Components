@@ -18,7 +18,9 @@
 }
 
 [part=label]:not(:disabled):active,
-[part=label]:not(:disabled):hover {
+[part=label]:not(:disabled):hover,
+/* The parent item of an open sub menu stays highlighted */
+[part=label][aria-expanded=true]:not(:disabled) {
   background-color: var(--pg-menu-item-selected-background, #453C4F);
   color: #FFFFFF;
 }
@@ -51,6 +53,20 @@
 
   [part=label].checked:disabled::before {
     content: var(--pg-menu-item-disabled-check, url("data:image/svg+xml; utf8, <svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M 17.5,10.2501L 10.5,17.25L 6.5,13.25L 7.9,11.8L 10.5,14.4L 16.0857,8.8L 17.5,10.25Z' fill='rgb(69, 60, 79, 0.5)' /></svg>"));
+  }
+
+  /* Radio items (radio: true) show a dot instead of a check */
+  [part=label].radio.checked::before {
+    content: var(--pg-menu-item-radio, url("data:image/svg+xml; utf8, <svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><circle cx='12' cy='12' r='4' fill='rgb(69, 60, 79)' /></svg>"));
+  }
+
+  [part=label].radio.checked:active::before,
+  [part=label].radio.checked:hover::before {
+    content: var(--pg-menu-item-hover-radio, url("data:image/svg+xml; utf8, <svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><circle cx='12' cy='12' r='4' fill='white' /></svg>"));
+  }
+
+  [part=label].radio.checked:disabled::before {
+    content: var(--pg-menu-item-disabled-radio, url("data:image/svg+xml; utf8, <svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><circle cx='12' cy='12' r='4' fill='rgb(69, 60, 79, 0.5)' /></svg>"));
   }
 }
 
@@ -86,7 +102,8 @@
 }
 
 [part=label].more:active,
-[part=label].more:hover {
+[part=label].more:hover,
+[part=label].more[aria-expanded=true]:not(:disabled) {
   background-image: var(--pg-menu-item-hover-more, url("data:image/svg+xml; utf8, <svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M8.59,16.58L13.17,12L8.59,7.41L10,6L16,12L10,18L8.59,16.58Z' fill='white' /></svg>"));
 }
 
