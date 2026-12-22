@@ -43,6 +43,18 @@ describe('gridGuides', () => {
     expect(normalizeGuides('nope')).toEqual([]);
   });
 
+  it('keeps slice only when true', () => {
+    expect(normalizeGuides([
+      { edge: 'top', offset: 2, slice: true },
+      { edge: 'left', offset: 3, slice: false },
+      { edge: 'right', offset: 1, slice: 'yes' },
+    ])).toEqual([
+      { edge: 'top', offset: 2, slice: true },
+      { edge: 'left', offset: 3 },
+      { edge: 'right', offset: 1 },
+    ]);
+  });
+
   it('drops invalid named lines and defaults the label', () => {
     expect(normalizeNamedLines([
       { name: 'baseline', value: 10 },

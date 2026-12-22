@@ -16,6 +16,8 @@ export type GuideEdge = 'top' | 'right' | 'bottom' | 'left';
 export interface Guide {
   edge: GuideEdge;
   offset: number;
+  // A slice line, ex: of a 9 slice sprite. Drawn dashed.
+  slice?: boolean;
 }
 
 /**
@@ -75,7 +77,8 @@ export function getGuideOffset(edge: GuideEdge, position: number, width: number,
 }
 
 /**
- * Guides with a valid edge and a whole number offset, copied.
+ * Guides with a valid edge and a whole number offset, copied. `slice` is
+ * kept only when true.
  */
 export function normalizeGuides(guides: unknown): Guide[] {
   if (!Array.isArray(guides)) { return []; }
@@ -83,7 +86,7 @@ export function normalizeGuides(guides: unknown): Guide[] {
     .filter((guide) => guide
       && GUIDE_EDGES.includes(guide.edge)
       && Number.isInteger(guide.offset))
-    .map(({ edge, offset }) => ({ edge, offset }));
+    .map(({ edge, offset, slice }) => ({ edge, offset, ...(slice === true ? { slice } : {}) }));
 }
 
 /**

@@ -13,5 +13,12 @@ export const enum InputMode {
   Ellipse,
   EllipseOutline,
   Fill,
-  Eyedropper
+  Eyedropper,
+  Gradient,
+  Pattern,
+  VectorPen,
+  VectorLine,
+  VectorRectangle,
+  VectorEllipse,
+  Reference
 };

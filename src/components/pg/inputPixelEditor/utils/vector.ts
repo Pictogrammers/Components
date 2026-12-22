@@ -1,0 +1,1076 @@
+/**
+ * Vector shapes drawn as pixels, see renderVector(). Points are in pixels
+ * with whole numbers on pixel centers: anchors (and a rectangle's or an
+ * ellipse's corners) sit on a pixel, curve handles on a quarter pixel.
+ *
+ * One pixel strokes are 8-connected, ex: a 2:1 line steps two pixels
+ * across for each one down. Fills cover the stroke and every pixel it
+ * encloses, like a bucket fill inside the outline, so a fill never leaves
+ * a gap against its stroke or spills past it.
+ *
+ * Wider strokes (weight) cover the pixels whose centers lie within half
+ * the weight of the true outline, with mitered corners and ends cut square
+ * half a pixel past the end anchors. Closed shapes can put the stroke
+ * inside or outside their outline instead (align), its one pixel outline
+ * then the stroke's outer or inner edge. A centered stroke of even weight
+ * can't sit evenly on a pixel center, so its outline moves half a pixel
+ * right and down onto the grid lines (see vectorNudge()), ex: a 2 pixel
+ * line covers its own row and the one below.
+ */
+import getLinePixels from './getLinePixels';
+import getRectangleOutlinePixels from './getRectangleOutlinePixels';
+import getEllipseOutlinePixels from './getEllipseOutlinePixels';
+import { Cell, isPixelPerfectCorner, strokeCells } from './pixelPerfect';
+
+export type VectorPoint = [number, number];
+
+export type VectorNode = {
+  // On a pixel, whole numbers.
+  point: VectorPoint;
+  // Curve handles on quarter pixels, absolute. Left out, the curve leaves
+  // the anchor straight toward the next.
+  in?: VectorPoint;
+  out?: VectorPoint;
+  // Moving one handle mirrors the other through the anchor.
+  smooth?: boolean;
+};
+
+export type VectorRectangle = { type: 'rectangle'; from: VectorPoint; to: VectorPoint };
+export type VectorEllipse = { type: 'ellipse'; from: VectorPoint; to: VectorPoint };
+export type VectorPath = { type: 'path'; nodes: VectorNode[]; closed: boolean };
+
+/**
+ * A rectangle or ellipse between two corner pixels (included), or a path
+ * through its nodes. A line is a path of two.
+ */
+export type VectorShape = VectorRectangle | VectorEllipse | VectorPath;
+
+/**
+ * Where a closed shape's stroke lies: centered on its outline, inside it
+ * or outside it. Open paths are always centered.
+ */
+export type VectorAlign = 'center' | 'inner' | 'outer';
+
+export const VECTOR_ALIGNS: VectorAlign[] = ['center', 'inner', 'outer'];
+
+// Widest stroke, in pixels.
+export const MAX_VECTOR_WEIGHT = 64;
+
+export type Vector = {
+  shape: VectorShape;
+  // Color index of the outline, 0 for none.
+  stroke: number;
+  // Color index inside closed shapes, 0 for none.
+  fill: number;
+  // Stroke width in whole pixels, 1 when left out.
+  weight?: number;
+  // 'center' when left out.
+  align?: VectorAlign;
+};
+
+// Pixel range (included) of a shape.
+export type VectorBounds = { minX: number; minY: number; maxX: number; maxY: number };
+
+type Segment = [VectorPoint, VectorPoint, VectorPoint, VectorPoint];
+
+const EPSILON = 1e-9;
+
+/**
+ * Nearest pixel, for anchors and corners.
+ */
+export function snapAnchor(value: number) {
+  return Math.round(value) + 0;
+}
+
+/**
+ * Nearest quarter pixel, for curve handles.
+ */
+export function snapHandle(value: number) {
+  return Math.round(value * 4) / 4 + 0;
+}
+
+function isNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function toPoint(value: unknown, snap: (value: number) => number): VectorPoint | null {
+  if (!Array.isArray(value) || !isNumber(value[0]) || !isNumber(value[1])) { return null; }
+  return [snap(value[0]), snap(value[1])];
+}
+
+function samePoint(a: VectorPoint, b: VectorPoint) {
+  return a[0] === b[0] && a[1] === b[1];
+}
+
+function toColor(value: unknown) {
+  return isNumber(value) && Number.isInteger(value) && value >= 0 ? value : 0;
+}
+
+/**
+ * A node with its anchor on a pixel and handles on quarter pixels. A
+ * handle on its anchor is left out.
+ */
+export function normalizeNode(value: unknown): VectorNode | null {
+  const input = value as Partial<VectorNode> | null;
+  const point = toPoint(input?.point, snapAnchor);
+  if (!point) { return null; }
+  const node: VectorNode = { point };
+  const handleIn = toPoint(input?.in, snapHandle);
+  const handleOut = toPoint(input?.out, snapHandle);
+  if (handleIn && !samePoint(handleIn, point)) { node.in = handleIn; }
+  if (handleOut && !samePoint(handleOut, point)) { node.out = handleOut; }
+  if (input?.smooth === true && (node.in || node.out)) { node.smooth = true; }
+  return node;
+}
+
+/**
+ * A shape, ex: from a file, with points snapped: anchors and corners to
+ * pixels, handles to quarter pixels. Anything invalid is an empty path.
+ */
+export function normalizeShape(value: unknown): VectorShape {
+  const input = value as { type?: unknown; from?: unknown; to?: unknown; nodes?: unknown; closed?: unknown } | null;
+  if (input?.type === 'rectangle' || input?.type === 'ellipse') {
+    const from = toPoint(input.from, snapAnchor);
+    const to = toPoint(input.to, snapAnchor);
+    if (from && to) {
+      return { type: input.type, from, to };
+    }
+  }
+  if (input?.type === 'path' && Array.isArray(input.nodes)) {
+    const nodes = input.nodes
+      .map(normalizeNode)
+      .filter((node): node is VectorNode => node !== null);
+    return { type: 'path', nodes, closed: input.closed === true && nodes.length > 1 };
+  }
+  return { type: 'path', nodes: [], closed: false };
+}
+
+/**
+ * Vector settings with defaults for what is missing or invalid. A fill is
+ * kept for open paths too, it shows once they are closed.
+ */
+export function normalizeVector(value: Partial<Vector> | null | undefined): Vector {
+  const weight = value?.weight;
+  return {
+    shape: normalizeShape(value?.shape),
+    stroke: toColor(value?.stroke),
+    fill: toColor(value?.fill),
+    weight: isNumber(weight) ? Math.max(1, Math.min(MAX_VECTOR_WEIGHT, Math.round(weight))) : 1,
+    align: VECTOR_ALIGNS.includes(value?.align as VectorAlign) ? value!.align : 'center',
+  };
+}
+
+export function cloneShape(shape: VectorShape): VectorShape {
+  if (shape.type !== 'path') {
+    return { type: shape.type, from: [...shape.from], to: [...shape.to] };
+  }
+  return {
+    type: 'path',
+    closed: shape.closed,
+    nodes: shape.nodes.map((node) => {
+      const copy: VectorNode = { point: [...node.point] };
+      if (node.in) { copy.in = [...node.in]; }
+      if (node.out) { copy.out = [...node.out]; }
+      if (node.smooth) { copy.smooth = true; }
+      return copy;
+    }),
+  };
+}
+
+export function cloneVector(vector: Vector): Vector {
+  return {
+    shape: cloneShape(vector.shape),
+    stroke: vector.stroke,
+    fill: vector.fill,
+    weight: vector.weight ?? 1,
+    align: vector.align ?? 'center',
+  };
+}
+
+/**
+ * Whether a shape has an inside to fill: rectangles, ellipses and closed
+ * paths.
+ */
+export function isClosedShape(shape: VectorShape) {
+  return shape.type !== 'path' || (shape.closed && shape.nodes.length > 1);
+}
+
+/**
+ * A path's segments as cubic curves, from each anchor (and its out
+ * handle) to the next (and its in handle). Closed paths end at the first.
+ */
+export function pathSegments(shape: VectorPath): Segment[] {
+  const { nodes } = shape;
+  const segments: Segment[] = [];
+  const count = shape.closed && nodes.length > 1 ? nodes.length : nodes.length - 1;
+  for (let i = 0; i < count; i++) {
+    const a = nodes[i];
+    const b = nodes[(i + 1) % nodes.length];
+    segments.push([a.point, a.out ?? a.point, b.in ?? b.point, b.point]);
+  }
+  return segments;
+}
+
+export function bezierPoint([p0, c1, c2, p3]: Segment, t: number): VectorPoint {
+  const u = 1 - t;
+  const a = u * u * u;
+  const b = 3 * u * u * t;
+  const c = 3 * u * t * t;
+  const d = t * t * t;
+  return [
+    a * p0[0] + b * c1[0] + c * c2[0] + d * p3[0],
+    a * p0[1] + b * c1[1] + c * c2[1] + d * p3[1],
+  ];
+}
+
+function distance(a: VectorPoint, b: VectorPoint) {
+  return Math.hypot(a[0] - b[0], a[1] - b[1]);
+}
+
+/**
+ * Whether a segment is drawn straight: both handles lie on the line
+ * between its anchors (or on them), so the curve stays on that line.
+ */
+export function isStraightSegment([p0, c1, c2, p3]: Segment) {
+  const dx = p3[0] - p0[0];
+  const dy = p3[1] - p0[1];
+  const length = dx * dx + dy * dy;
+  const onLine = (point: VectorPoint) => {
+    if (length === 0) { return samePoint(point, p0); }
+    const cross = (point[0] - p0[0]) * dy - (point[1] - p0[1]) * dx;
+    if (Math.abs(cross) > EPSILON) { return false; }
+    const t = ((point[0] - p0[0]) * dx + (point[1] - p0[1]) * dy) / length;
+    return t >= -EPSILON && t <= 1 + EPSILON;
+  };
+  return onLine(c1) && onLine(c2);
+}
+
+/**
+ * Pixels of a straight line, the same whichever end it starts from.
+ */
+function lineCells(from: VectorPoint, to: VectorPoint): Cell[] {
+  const flip = from[0] > to[0] || (from[0] === to[0] && from[1] > to[1]);
+  const [start, end] = flip ? [to, from] : [from, to];
+  const cells = getLinePixels(start[0], start[1], end[0], end[1]);
+  return flip ? cells.reverse() : cells;
+}
+
+/**
+ * Nearest pixel to a curve point. Exactly halfway between two (where a
+ * curve only touches the middle, ex: its top at y = 1.5), it stays on the
+ * pixel the curve came from, so a curve's peak doesn't grow a one pixel
+ * bump on one side and not the other.
+ */
+function roundOnCurve(value: number, previous: number) {
+  const floor = Math.floor(value);
+  if (Math.abs(value - floor - 0.5) < EPSILON && (previous === floor || previous === floor + 1)) {
+    return previous;
+  }
+  return Math.round(value);
+}
+
+// A pixel of an outline and how far its center is from the true outline.
+type ChainCell = Cell & { gap: number };
+
+/**
+ * Pixels a curve passes through, its anchors included, every step to a
+ * neighbor (8-connected). Sampled at most an eighth of a pixel apart, each
+ * sample on its nearest pixel.
+ */
+function curveCells(segment: Segment): ChainCell[] {
+  const [p0, c1, c2, p3] = segment;
+  const length = distance(p0, c1) + distance(c1, c2) + distance(c2, p3);
+  const steps = Math.max(8, Math.ceil(length * 8));
+  const cells: ChainCell[] = [{ x: p0[0], y: p0[1], gap: 0 }];
+  for (let i = 1; i <= steps; i++) {
+    const [x, y] = i === steps ? p3 : bezierPoint(segment, i / steps);
+    const last = cells[cells.length - 1];
+    const cell = { x: roundOnCurve(x, last.x), y: roundOnCurve(y, last.y) };
+    const gap = Math.hypot(x - cell.x, y - cell.y);
+    if (cell.x === last.x && cell.y === last.y) {
+      last.gap = Math.min(last.gap, gap);
+      continue;
+    }
+    if (Math.abs(cell.x - last.x) > 1 || Math.abs(cell.y - last.y) > 1) {
+      cells.push(...strokeCells(last.x, last.y, cell.x, cell.y).map((step) => ({ ...step, gap: 0.5 })));
+      cells[cells.length - 1].gap = gap;
+    } else {
+      cells.push({ ...cell, gap });
+    }
+  }
+  return cells;
+}
+
+/**
+ * Pixels of a path's outline in drawing order: straight segments as
+ * lines, curves through their nearest pixels.
+ *
+ * Where a curve steps around the corner of an L, the corner pixel is left
+ * out so the outline stays one pixel thin (pixel perfect), never an
+ * anchor's. When Ls overlap (a stair step, either pixel could go) the one
+ * farther from the true curve goes, so the result doesn't depend on which
+ * way the path runs and mirrored curves draw mirrored.
+ */
+export function pathCells(shape: VectorPath): Cell[] {
+  const { nodes } = shape;
+  if (nodes.length === 0) { return []; }
+  if (nodes.length === 1) {
+    return [{ x: nodes[0].point[0], y: nodes[0].point[1] }];
+  }
+  const anchors = new Set(nodes.map(({ point }) => `${point[0]},${point[1]}`));
+  const isAnchor = (cell: Cell) => anchors.has(`${cell.x},${cell.y}`);
+  const chain: ChainCell[] = [];
+  const add = (cell: ChainCell) => {
+    const last = chain[chain.length - 1];
+    if (last && last.x === cell.x && last.y === cell.y) {
+      last.gap = Math.min(last.gap, cell.gap);
+      return;
+    }
+    // Back to the pixel of a step ago (a curve wobbling across a pixel
+    // edge): the pixel between is a spur.
+    const before = chain[chain.length - 2];
+    if (before && before.x === cell.x && before.y === cell.y && !isAnchor(last)) {
+      chain.pop();
+      before.gap = Math.min(before.gap, cell.gap);
+      return;
+    }
+    chain.push({ ...cell });
+  };
+  pathSegments(shape).forEach((segment) => {
+    const cells = isStraightSegment(segment)
+      ? lineCells(segment[0], segment[3]).map((cell) => ({ ...cell, gap: 0 }))
+      : curveCells(segment);
+    cells.forEach(add);
+  });
+  // Drop L corners, farthest from the curve first.
+  const isCorner = (index: number) => !isAnchor(chain[index])
+    && isPixelPerfectCorner(chain[index - 1], chain[index], chain[index + 1]);
+  for (;;) {
+    let best = -1;
+    for (let i = 1; i < chain.length - 1; i++) {
+      if (!isCorner(i)) { continue; }
+      const a = chain[i];
+      const b = chain[best];
+      const farther = !b
+        || a.gap > b.gap + EPSILON
+        || (Math.abs(a.gap - b.gap) <= EPSILON && (a.y < b.y || (a.y === b.y && a.x < b.x)));
+      if (farther) {
+        best = i;
+      }
+    }
+    if (best === -1) { break; }
+    chain.splice(best, 1);
+  }
+  return chain.map(({ x, y }) => ({ x, y }));
+}
+
+/**
+ * Pixels of a shape's outline. Rectangles and ellipses are drawn like the
+ * pixel tools draw them, between two corner pixels.
+ */
+export function shapeCells(shape: VectorShape): Cell[] {
+  if (shape.type === 'rectangle') {
+    const [x0, y0] = shape.from;
+    const [x1, y1] = shape.to;
+    return getRectangleOutlinePixels(x0, y0, x1, y1);
+  }
+  if (shape.type === 'ellipse') {
+    const [x0, y0] = shape.from;
+    const [x1, y1] = shape.to;
+    return getEllipseOutlinePixels(Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1));
+  }
+  return pathCells(shape);
+}
+
+function cellBounds(cells: Cell[]): VectorBounds | null {
+  if (cells.length === 0) { return null; }
+  const bounds = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+  cells.forEach(({ x, y }) => {
+    bounds.minX = Math.min(bounds.minX, x);
+    bounds.minY = Math.min(bounds.minY, y);
+    bounds.maxX = Math.max(bounds.maxX, x);
+    bounds.maxY = Math.max(bounds.maxY, y);
+  });
+  return bounds;
+}
+
+/**
+ * The outline and every pixel it encloses: those a 4-way flood from
+ * outside can't reach without crossing the outline.
+ */
+function enclosedCells(outline: Cell[]): Cell[] {
+  const bounds = cellBounds(outline);
+  if (!bounds) { return []; }
+  // One pixel of room on every side to flood from.
+  const left = bounds.minX - 1;
+  const top = bounds.minY - 1;
+  const width = bounds.maxX - bounds.minX + 3;
+  const height = bounds.maxY - bounds.minY + 3;
+  // 0 open, 1 outline, 2 reached from outside
+  const grid = new Uint8Array(width * height);
+  outline.forEach(({ x, y }) => {
+    grid[(y - top) * width + (x - left)] = 1;
+  });
+  const stack = [0];
+  grid[0] = 2;
+  while (stack.length) {
+    const index = stack.pop()!;
+    const x = index % width;
+    const y = (index - x) / width;
+    const next = [
+      x > 0 ? index - 1 : -1,
+      x < width - 1 ? index + 1 : -1,
+      y > 0 ? index - width : -1,
+      y < height - 1 ? index + width : -1,
+    ];
+    next.forEach((neighbor) => {
+      if (neighbor !== -1 && grid[neighbor] === 0) {
+        grid[neighbor] = 2;
+        stack.push(neighbor);
+      }
+    });
+  }
+  const cells: Cell[] = [];
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (grid[y * width + x] !== 2) {
+        cells.push({ x: x + left, y: y + top });
+      }
+    }
+  }
+  return cells;
+}
+
+/**
+ * Pixels a closed shape's fill covers, its outline included. None for open
+ * paths.
+ */
+export function shapeFillCells(shape: VectorShape): Cell[] {
+  if (!isClosedShape(shape)) { return []; }
+  return enclosedCells(shapeCells(shape));
+}
+
+/**
+ * Where the vector's stroke lies: its align for closed shapes, else
+ * centered.
+ */
+export function vectorAlign(vector: Vector): VectorAlign {
+  return isClosedShape(vector.shape) ? vector.align ?? 'center' : 'center';
+}
+
+/**
+ * How far (right and down) the vector's outline is drawn from its points:
+ * half a pixel for a centered stroke of even weight, onto the grid lines
+ * so it covers whole pixels either side, else 0.
+ */
+export function vectorNudge(vector: Vector): number {
+  const weight = vector.weight ?? 1;
+  return weight > 1 && weight % 2 === 0 && vectorAlign(vector) === 'center' ? 0.5 : 0;
+}
+
+/**
+ * Pixels past the one pixel outline a stroke reaches: before it (left and
+ * up) and after it (right and down), outward and inward.
+ */
+function strokeReach(weight: number, align: VectorAlign) {
+  if (align === 'inner') { return { outBefore: 0, outAfter: 0, inBefore: weight - 1, inAfter: weight - 1 }; }
+  if (align === 'outer') { return { outBefore: weight - 1, outAfter: weight - 1, inBefore: 0, inAfter: 0 }; }
+  // Odd weights evenly, even ones a pixel more right and down.
+  const before = Math.floor((weight - 1) / 2);
+  const after = weight - 1 - before;
+  return { outBefore: before, outAfter: after, inBefore: after, inAfter: before };
+}
+
+/**
+ * A rectangle's stroke: the box it reaches out to, less the box inside
+ * it. Corners stay square.
+ */
+function rectangleStrokeCells(shape: VectorRectangle, weight: number, align: VectorAlign): Cell[] {
+  const minX = Math.min(shape.from[0], shape.to[0]);
+  const maxX = Math.max(shape.from[0], shape.to[0]);
+  const minY = Math.min(shape.from[1], shape.to[1]);
+  const maxY = Math.max(shape.from[1], shape.to[1]);
+  const { outBefore, outAfter, inBefore, inAfter } = strokeReach(weight, align);
+  const holeMinX = minX + inBefore + 1;
+  const holeMaxX = maxX - inAfter - 1;
+  const holeMinY = minY + inBefore + 1;
+  const holeMaxY = maxY - inAfter - 1;
+  const cells: Cell[] = [];
+  for (let y = minY - outBefore; y <= maxY + outAfter; y++) {
+    for (let x = minX - outBefore; x <= maxX + outAfter; x++) {
+      if (x >= holeMinX && x <= holeMaxX && y >= holeMinY && y <= holeMaxY) { continue; }
+      cells.push({ x, y });
+    }
+  }
+  return cells;
+}
+
+function unit(dx: number, dy: number): VectorPoint | null {
+  const length = Math.hypot(dx, dy);
+  return length > EPSILON ? [dx / length, dy / length] : null;
+}
+
+// Direction a segment leaves its first anchor, null if it has no length.
+function startTangent([p0, c1, c2, p3]: Segment) {
+  for (const point of [c1, c2, p3]) {
+    const direction = unit(point[0] - p0[0], point[1] - p0[1]);
+    if (direction) { return direction; }
+  }
+  return null;
+}
+
+// Direction a segment reaches its last anchor, null if it has no length.
+function endTangent([p0, c1, c2, p3]: Segment) {
+  for (const point of [c2, c1, p0]) {
+    const direction = unit(p3[0] - point[0], p3[1] - point[1]);
+    if (direction) { return direction; }
+  }
+  return null;
+}
+
+/**
+ * A shape's true outline as short straight pieces (curves at most a
+ * quarter pixel long), its corners (anchors where the direction turns)
+ * and, for open paths, its ends with the direction out of them.
+ */
+function strokeOutline(shape: VectorEllipse | VectorPath) {
+  const points: VectorPoint[] = [];
+  const corners: { point: VectorPoint; before: VectorPoint; after: VectorPoint }[] = [];
+  const ends: { point: VectorPoint; out: VectorPoint }[] = [];
+  if (shape.type === 'ellipse') {
+    const cx = (shape.from[0] + shape.to[0]) / 2;
+    const cy = (shape.from[1] + shape.to[1]) / 2;
+    const rx = Math.abs(shape.to[0] - shape.from[0]) / 2;
+    const ry = Math.abs(shape.to[1] - shape.from[1]) / 2;
+    const steps = Math.max(32, Math.ceil(2 * Math.PI * Math.max(rx, ry) * 4));
+    for (let i = 0; i <= steps; i++) {
+      const angle = (i / steps) * 2 * Math.PI;
+      points.push([cx + rx * Math.cos(angle), cy + ry * Math.sin(angle)]);
+    }
+    return { points, corners, ends };
+  }
+  const segments = pathSegments(shape);
+  if (segments.length === 0) { return { points, corners, ends }; }
+  points.push(segments[0][0]);
+  segments.forEach((segment) => {
+    if (isStraightSegment(segment)) {
+      points.push(segment[3]);
+      return;
+    }
+    const [p0, c1, c2, p3] = segment;
+    const steps = Math.max(4, Math.ceil((distance(p0, c1) + distance(c1, c2) + distance(c2, p3)) * 4));
+    for (let i = 1; i <= steps; i++) {
+      points.push(i === steps ? p3 : bezierPoint(segment, i / steps));
+    }
+  });
+  const closed = shape.closed && shape.nodes.length > 1;
+  segments.forEach((segment, index) => {
+    if (index === 0 && !closed) { return; }
+    const previous = segments[(index - 1 + segments.length) % segments.length];
+    const before = endTangent(previous);
+    const after = startTangent(segment);
+    if (before && after) {
+      corners.push({ point: segment[0], before, after });
+    }
+  });
+  if (!closed) {
+    const first = startTangent(segments[0]);
+    const last = endTangent(segments[segments.length - 1]);
+    if (first) { ends.push({ point: segments[0][0], out: [-first[0], -first[1]] }); }
+    if (last) { ends.push({ point: segments[segments.length - 1][3], out: last }); }
+  }
+  return { points, corners, ends };
+}
+
+// Longest miter, in half stroke widths, past which a corner is cut (SVG's
+// default).
+const MITER_LIMIT = 4;
+
+/**
+ * An ellipse's or path's stroke wider than a pixel: pixels whose centers
+ * are within half the weight of the true outline (moved by vectorNudge()),
+ * or for an inner or outer stroke within the weight less half a pixel and
+ * on its side of the one pixel outline, which is kept.
+ */
+function bandStrokeCells(shape: VectorEllipse | VectorPath, weight: number, align: VectorAlign): Cell[] {
+  const outline = shapeCells(shape);
+  const nudge = align === 'center' && weight % 2 === 0 ? 0.5 : 0;
+  const reach = align === 'center' ? weight / 2 : weight - 0.5;
+  const key = (x: number, y: number) => `${x},${y}`;
+  const onOutline = new Set(outline.map(({ x, y }) => key(x, y)));
+  const enclosed = align === 'center' ? null : new Set(enclosedCells(outline).map(({ x, y }) => key(x, y)));
+  const allowed = (x: number, y: number) => {
+    if (!enclosed) { return true; }
+    const name = key(x, y);
+    return align === 'inner' ? enclosed.has(name) : !enclosed.has(name) || onOutline.has(name);
+  };
+  const cells = new Map<string, Cell>();
+  const add = (x: number, y: number) => {
+    const name = key(x, y);
+    if (!cells.has(name) && allowed(x, y)) {
+      cells.set(name, { x, y });
+    }
+  };
+  // An even centered stroke moves off the outline, else it covers it.
+  if (!nudge) {
+    outline.forEach(({ x, y }) => cells.set(key(x, y), { x, y }));
+  }
+  const { points, corners, ends } = strokeOutline(shape);
+  // Pieces this close (along the outline) to an end may reach past it.
+  const lengths = [0];
+  for (let i = 1; i < points.length; i++) {
+    lengths.push(lengths[i - 1] + distance(points[i - 1], points[i]));
+  }
+  const total = lengths[lengths.length - 1];
+  const [start, end] = ends;
+  // Ends are cut square half a pixel past the end anchor.
+  const pastEnd = (x: number, y: number, cap: { point: VectorPoint; out: VectorPoint } | undefined) => !!cap
+    && (x - cap.point[0]) * cap.out[0] + (y - cap.point[1]) * cap.out[1] > 0.5 + EPSILON;
+  for (let i = 1; i < points.length; i++) {
+    const [ax, ay] = points[i - 1];
+    const [bx, by] = points[i];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const length2 = dx * dx + dy * dy;
+    const nearStart = !!start && lengths[i - 1] < reach + 1;
+    const nearEnd = !!end && total - lengths[i] < reach + 1;
+    const first = !!start && i === 1;
+    const last = !!end && i === points.length - 1;
+    const left = Math.floor(Math.min(ax, bx) + nudge - reach) - 1;
+    const right = Math.ceil(Math.max(ax, bx) + nudge + reach) + 1;
+    const top = Math.floor(Math.min(ay, by) + nudge - reach) - 1;
+    const bottom = Math.ceil(Math.max(ay, by) + nudge + reach) + 1;
+    for (let y = top; y <= bottom; y++) {
+      for (let x = left; x <= right; x++) {
+        const qx = x - nudge;
+        const qy = y - nudge;
+        const t = length2 ? ((qx - ax) * dx + (qy - ay) * dy) / length2 : 0;
+        let gap: number;
+        if (length2 && ((first && t < 0) || (last && t > 1))) {
+          // Past an end: how far from the line, the end cut limits it.
+          gap = Math.abs((qx - ax) * dy - (qy - ay) * dx) / Math.sqrt(length2);
+        } else {
+          const along = Math.max(0, Math.min(1, t));
+          gap = Math.hypot(qx - (ax + along * dx), qy - (ay + along * dy));
+        }
+        if (gap > reach + EPSILON) { continue; }
+        if ((nearStart && pastEnd(x, y, start)) || (nearEnd && pastEnd(x, y, end))) { continue; }
+        add(x, y);
+      }
+    }
+  }
+  // Mitered corners: the point where the stroke's edges meet, outside the
+  // turn.
+  corners.forEach(({ point, before, after }) => {
+    const cross = before[0] * after[1] - before[1] * after[0];
+    if (Math.abs(cross) < 1e-6) { return; }
+    const side = cross > 0 ? 1 : -1;
+    const n1: VectorPoint = [side * before[1], -side * before[0]];
+    const n2: VectorPoint = [side * after[1], -side * after[0]];
+    const miter = unit(n1[0] + n2[0], n1[1] + n2[1]);
+    if (!miter) { return; }
+    const cosine = miter[0] * n1[0] + miter[1] * n1[1];
+    if (cosine < 1 / MITER_LIMIT) { return; }
+    const tip = reach / cosine;
+    const [px, py] = point;
+    const kite: VectorPoint[] = [
+      [px, py],
+      [px + n1[0] * reach, py + n1[1] * reach],
+      [px + miter[0] * tip, py + miter[1] * tip],
+      [px + n2[0] * reach, py + n2[1] * reach],
+    ];
+    const inKite = (qx: number, qy: number) => {
+      let sign = 0;
+      for (let i = 0; i < kite.length; i++) {
+        const [ax, ay] = kite[i];
+        const [bx, by] = kite[(i + 1) % kite.length];
+        const turn = (bx - ax) * (qy - ay) - (by - ay) * (qx - ax);
+        if (Math.abs(turn) <= EPSILON) { continue; }
+        if (sign === 0) { sign = Math.sign(turn); } else if (Math.sign(turn) !== sign) { return false; }
+      }
+      return true;
+    };
+    const xs = kite.map(([x]) => x + nudge);
+    const ys = kite.map(([, y]) => y + nudge);
+    for (let y = Math.floor(Math.min(...ys)); y <= Math.ceil(Math.max(...ys)); y++) {
+      for (let x = Math.floor(Math.min(...xs)); x <= Math.ceil(Math.max(...xs)); x++) {
+        if (inKite(x - nudge, y - nudge)) {
+          add(x, y);
+        }
+      }
+    }
+  });
+  return [...cells.values()];
+}
+
+/**
+ * Pixels the vector's stroke covers, its weight and align included.
+ */
+export function vectorStrokeCells(vector: Vector): Cell[] {
+  const { shape } = vector;
+  const weight = vector.weight ?? 1;
+  if (weight <= 1) { return shapeCells(shape); }
+  const align = vectorAlign(vector);
+  if (shape.type === 'rectangle') { return rectangleStrokeCells(shape, weight, align); }
+  return bandStrokeCells(shape, weight, align);
+}
+
+/**
+ * Pixels the vector's fill covers, see shapeFillCells(). Under an even
+ * centered stroke (moved half a pixel) it fills what that stroke encloses,
+ * so no gap opens between them.
+ */
+export function vectorFillCells(vector: Vector): Cell[] {
+  const { shape } = vector;
+  if (!isClosedShape(shape)) { return []; }
+  if (vector.stroke && vectorNudge(vector) && shape.type !== 'rectangle') {
+    return enclosedCells(vectorStrokeCells(vector));
+  }
+  return shapeFillCells(shape);
+}
+
+/**
+ * Color index of every cell as the vector draws it: its fill, then its
+ * stroke over the outline. 0 where it draws nothing.
+ */
+export function renderVector(vector: Vector, width: number, height: number): number[][] {
+  const grid = Array.from({ length: height }, () => new Array<number>(width).fill(0));
+  const paint = (cells: Cell[], color: number) => {
+    cells.forEach(({ x, y }) => {
+      if (x >= 0 && y >= 0 && x < width && y < height) {
+        grid[y][x] = color;
+      }
+    });
+  };
+  if (vector.fill) {
+    paint(vectorFillCells(vector), vector.fill);
+  }
+  if (vector.stroke) {
+    paint(vectorStrokeCells(vector), vector.stroke);
+  }
+  return grid;
+}
+
+/**
+ * Pixel range a shape draws in, null for an empty path.
+ */
+export function shapeBounds(shape: VectorShape): VectorBounds | null {
+  if (shape.type !== 'path') {
+    return {
+      minX: Math.min(shape.from[0], shape.to[0]),
+      minY: Math.min(shape.from[1], shape.to[1]),
+      maxX: Math.max(shape.from[0], shape.to[0]),
+      maxY: Math.max(shape.from[1], shape.to[1]),
+    };
+  }
+  return cellBounds(pathCells(shape));
+}
+
+/**
+ * About the pixel range the vector draws in: its shape's, widened by how
+ * far its stroke reaches past the outline (miters may reach further).
+ * null for an empty path.
+ */
+export function vectorBounds(vector: Vector): VectorBounds | null {
+  const bounds = shapeBounds(vector.shape);
+  if (!bounds) { return null; }
+  const { outBefore, outAfter } = strokeReach(vector.weight ?? 1, vectorAlign(vector));
+  return {
+    minX: bounds.minX - outBefore,
+    minY: bounds.minY - outBefore,
+    maxX: bounds.maxX + outAfter,
+    maxY: bounds.maxY + outAfter,
+  };
+}
+
+/**
+ * Every point of a shape: corners, or anchors and their handles.
+ */
+export function shapePoints(shape: VectorShape): VectorPoint[] {
+  if (shape.type !== 'path') { return [shape.from, shape.to]; }
+  return shape.nodes.flatMap((node) => [node.point, ...(node.in ? [node.in] : []), ...(node.out ? [node.out] : [])]);
+}
+
+/**
+ * The shape moved by whole pixels.
+ */
+export function translateShape(shape: VectorShape, dx: number, dy: number): VectorShape {
+  const move = ([x, y]: VectorPoint): VectorPoint => [x + dx, y + dy];
+  if (shape.type !== 'path') {
+    return { type: shape.type, from: move(shape.from), to: move(shape.to) };
+  }
+  return {
+    type: 'path',
+    closed: shape.closed,
+    nodes: shape.nodes.map((node) => {
+      const moved: VectorNode = { point: move(node.point) };
+      if (node.in) { moved.in = move(node.in); }
+      if (node.out) { moved.out = move(node.out); }
+      if (node.smooth) { moved.smooth = true; }
+      return moved;
+    }),
+  };
+}
+
+/**
+ * How far (dx, dy) a shape can move and keep every point inside
+ * 0..width - 1 and 0..height - 1, the nearest to the asked move. Handles
+ * may sit up to half a pixel past the edge pixels. A shape already past
+ * an edge (ex: a mirrored handle) can always stay where it is.
+ */
+export function clampShapeMove(shape: VectorShape, dx: number, dy: number, width: number, height: number): VectorPoint {
+  const points = shapePoints(shape);
+  if (points.length === 0) { return [dx, dy]; }
+  const minX = Math.min(...points.map(([x]) => x));
+  const maxX = Math.max(...points.map(([x]) => x));
+  const minY = Math.min(...points.map(([, y]) => y));
+  const maxY = Math.max(...points.map(([, y]) => y));
+  const clamp = (value: number, min: number, max: number) => Math.max(Math.min(0, min), Math.min(Math.max(0, max), value)) + 0;
+  return [
+    clamp(dx, Math.ceil(-0.5 - minX), Math.floor(width - 0.5 - maxX)),
+    clamp(dy, Math.ceil(-0.5 - minY), Math.floor(height - 0.5 - maxY)),
+  ];
+}
+
+/**
+ * Move a path's anchor, its handles with it.
+ */
+export function moveNode(shape: VectorPath, index: number, point: VectorPoint): VectorPath {
+  const copy = cloneShape(shape) as VectorPath;
+  const node = copy.nodes[index];
+  if (!node) { return copy; }
+  const dx = point[0] - node.point[0];
+  const dy = point[1] - node.point[1];
+  node.point = [node.point[0] + dx, node.point[1] + dy];
+  if (node.in) { node.in = [node.in[0] + dx, node.in[1] + dy]; }
+  if (node.out) { node.out = [node.out[0] + dx, node.out[1] + dy]; }
+  return copy;
+}
+
+/**
+ * Move one of a path anchor's handles. A smooth node's other handle
+ * mirrors it through the anchor, unless `breakMirror`, which makes the
+ * node a corner. A handle moved onto its anchor is removed.
+ */
+export function moveHandle(
+  shape: VectorPath,
+  index: number,
+  side: 'in' | 'out',
+  point: VectorPoint,
+  breakMirror = false,
+): VectorPath {
+  const copy = cloneShape(shape) as VectorPath;
+  const node = copy.nodes[index];
+  if (!node) { return copy; }
+  const other = side === 'in' ? 'out' : 'in';
+  const handle: VectorPoint = [snapHandle(point[0]), snapHandle(point[1])];
+  if (samePoint(handle, node.point)) {
+    delete node[side];
+  } else {
+    node[side] = handle;
+  }
+  if (breakMirror) {
+    delete node.smooth;
+  } else if (node.smooth) {
+    const mirrored: VectorPoint = [2 * node.point[0] - handle[0] + 0, 2 * node.point[1] - handle[1] + 0];
+    if (samePoint(mirrored, node.point)) {
+      delete node[other];
+    } else {
+      node[other] = mirrored;
+    }
+  }
+  if (!node.in && !node.out) {
+    delete node.smooth;
+  }
+  return copy;
+}
+
+/**
+ * Make a path's anchor a corner (no handles) or smooth: handles along the
+ * line between its neighbors, a third of the way to each.
+ */
+export function toggleSmooth(shape: VectorPath, index: number): VectorPath {
+  const copy = cloneShape(shape) as VectorPath;
+  const node = copy.nodes[index];
+  if (!node) { return copy; }
+  if (node.in || node.out) {
+    delete node.in;
+    delete node.out;
+    delete node.smooth;
+    return copy;
+  }
+  const count = copy.nodes.length;
+  const previous = copy.nodes[index - 1] ?? (copy.closed ? copy.nodes[count - 1] : undefined);
+  const next = copy.nodes[index + 1] ?? (copy.closed ? copy.nodes[0] : undefined);
+  const from = previous?.point ?? node.point;
+  const to = next?.point ?? node.point;
+  let dx = (to[0] - from[0]) / 2;
+  let dy = (to[1] - from[1]) / 2;
+  // Tangent through the anchor, scaled so each handle reaches a third of
+  // the way to its neighbor.
+  const length = Math.hypot(dx, dy);
+  if (length === 0) { return copy; }
+  const reach = Math.min(
+    previous ? distance(previous.point, node.point) : Infinity,
+    next ? distance(next.point, node.point) : Infinity,
+  ) / 3;
+  dx = dx / length * reach;
+  dy = dy / length * reach;
+  const handleIn: VectorPoint = [snapHandle(node.point[0] - dx), snapHandle(node.point[1] - dy)];
+  if (samePoint(handleIn, node.point)) { return copy; }
+  node.in = handleIn;
+  node.out = [2 * node.point[0] - handleIn[0] + 0, 2 * node.point[1] - handleIn[1] + 0];
+  node.smooth = true;
+  return copy;
+}
+
+/**
+ * Remove a path's anchor. A path keeps at least two; an open path of two
+ * left is not closed.
+ */
+export function removeNode(shape: VectorPath, index: number): VectorPath {
+  const copy = cloneShape(shape) as VectorPath;
+  if (copy.nodes.length <= 2 || !copy.nodes[index]) { return copy; }
+  copy.nodes.splice(index, 1);
+  if (copy.nodes.length < 3) {
+    copy.closed = false;
+  }
+  return copy;
+}
+
+/**
+ * Nearest point on a path's outline to `point`: the segment, how far
+ * along it (0 to 1) and how far away, in pixels.
+ */
+export function nearestOnPath(shape: VectorPath, point: VectorPoint) {
+  let best: { segment: number; t: number; distance: number } | null = null;
+  pathSegments(shape).forEach((segment, index) => {
+    const [p0, c1, c2, p3] = segment;
+    const length = distance(p0, c1) + distance(c1, c2) + distance(c2, p3);
+    const steps = Math.max(16, Math.ceil(length * 4));
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const gap = distance(bezierPoint(segment, t), point);
+      if (!best || gap < best.distance) {
+        best = { segment: index, t, distance: gap };
+      }
+    }
+  });
+  return best as { segment: number; t: number; distance: number } | null;
+}
+
+/**
+ * Add an anchor to a path where a segment is `t` (0 to 1) along, on the
+ * nearest pixel, keeping the curve's shape: the segment's handles are
+ * split with it (de Casteljau).
+ */
+export function insertNode(shape: VectorPath, segment: number, t: number): { shape: VectorPath; index: number } {
+  const copy = cloneShape(shape) as VectorPath;
+  const segments = pathSegments(copy);
+  const current = segments[segment];
+  if (!current) { return { shape: copy, index: -1 }; }
+  const [p0, c1, c2, p3] = current;
+  const lerp = (a: VectorPoint, b: VectorPoint): VectorPoint => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  const ab = lerp(p0, c1);
+  const bc = lerp(c1, c2);
+  const cd = lerp(c2, p3);
+  const abc = lerp(ab, bc);
+  const bcd = lerp(bc, cd);
+  const middle = lerp(abc, bcd);
+  const anchor: VectorPoint = [snapAnchor(middle[0]), snapAnchor(middle[1])];
+  const shift = (handle: VectorPoint): VectorPoint => [
+    snapHandle(handle[0] - middle[0] + anchor[0]),
+    snapHandle(handle[1] - middle[1] + anchor[1]),
+  ];
+  const a = copy.nodes[segment];
+  const b = copy.nodes[(segment + 1) % copy.nodes.length];
+  const straight = isStraightSegment(current);
+  const node: VectorNode = { point: anchor };
+  if (!straight) {
+    if (a.out) { a.out = [snapHandle(ab[0]), snapHandle(ab[1])]; }
+    if (b.in) { b.in = [snapHandle(cd[0]), snapHandle(cd[1])]; }
+    const handleIn = shift(abc);
+    const handleOut = shift(bcd);
+    if (!samePoint(handleIn, anchor)) { node.in = handleIn; }
+    if (!samePoint(handleOut, anchor)) { node.out = handleOut; }
+    if (node.in && node.out) { node.smooth = true; }
+  }
+  copy.nodes.splice(segment + 1, 0, node);
+  return { shape: copy, index: segment + 1 };
+}
+
+/**
+ * Lock a point to the nearest of the angles pixel art draws cleanly from
+ * `anchor`: horizontal, vertical, 45° and 2:1 either way, at whole pixels.
+ */
+export function snapVectorAngle(anchor: VectorPoint, point: VectorPoint): VectorPoint {
+  const dx = point[0] - anchor[0];
+  const dy = point[1] - anchor[1];
+  if (dx === 0 && dy === 0) { return [anchor[0], anchor[1]]; }
+  const directions: VectorPoint[] = [[1, 0], [2, 1], [1, 1], [1, 2], [0, 1], [-1, 2], [-1, 1], [-2, 1]];
+  let best: VectorPoint = [anchor[0], anchor[1]];
+  let bestGap = Infinity;
+  directions.forEach(([ux, uy]) => {
+    // Steps along the direction nearest the point, either way.
+    const steps = Math.round((dx * ux + dy * uy) / (ux * ux + uy * uy));
+    const x = anchor[0] + steps * ux;
+    const y = anchor[1] + steps * uy;
+    const gap = Math.hypot(point[0] - x, point[1] - y);
+    if (gap < bestGap) {
+      bestGap = gap;
+      best = [x + 0, y + 0];
+    }
+  });
+  return best;
+}
+
+/**
+ * SVG path data of a shape's true outline, each point placed by `place`,
+ * ex: to the canvas's pixel centers.
+ */
+export function shapePathData(shape: VectorShape, place: (point: VectorPoint) => VectorPoint): string {
+  const format = (point: VectorPoint) => {
+    const [x, y] = place(point);
+    return `${+x.toFixed(3)},${+y.toFixed(3)}`;
+  };
+  if (shape.type === 'rectangle') {
+    const [x0, y0] = shape.from;
+    const [x1, y1] = shape.to;
+    return `M${format([x0, y0])}L${format([x1, y0])}L${format([x1, y1])}L${format([x0, y1])}Z`;
+  }
+  if (shape.type === 'ellipse') {
+    const [x0, y0] = shape.from;
+    const [x1, y1] = shape.to;
+    const cx = (x0 + x1) / 2;
+    const cy = (y0 + y1) / 2;
+    const [left] = place([Math.min(x0, x1), cy]);
+    const [right] = place([Math.max(x0, x1), cy]);
+    const [, topY] = place([cx, Math.min(y0, y1)]);
+    const [, bottomY] = place([cx, Math.max(y0, y1)]);
+    const rx = +((right - left) / 2).toFixed(3);
+    const ry = +((bottomY - topY) / 2).toFixed(3);
+    return `M${format([Math.min(x0, x1), cy])}A${rx},${ry} 0 1 0 ${format([Math.max(x0, x1), cy])}A${rx},${ry} 0 1 0 ${format([Math.min(x0, x1), cy])}Z`;
+  }
+  if (shape.nodes.length === 0) { return ''; }
+  let data = `M${format(shape.nodes[0].point)}`;
+  pathSegments(shape).forEach(([, c1, c2, p3]) => {
+    data += `C${format(c1)} ${format(c2)} ${format(p3)}`;
+  });
+  return shape.closed && shape.nodes.length > 1 ? `${data}Z` : data;
+}
+
+/**
+ * A path drawn the other way: its last anchor first, each node's handles
+ * swapped.
+ */
+export function reversePath(shape: VectorPath): VectorPath {
+  const copy = cloneShape(shape) as VectorPath;
+  copy.nodes = copy.nodes.reverse().map((node) => {
+    const flipped: VectorNode = { point: node.point };
+    if (node.out) { flipped.in = node.out; }
+    if (node.in) { flipped.out = node.in; }
+    if (node.smooth) { flipped.smooth = true; }
+    return flipped;
+  });
+  return copy;
+}

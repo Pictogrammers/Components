@@ -23,6 +23,63 @@ import { readMetadata, textEncode, writeMetadata } from './utils/pngMetadata';
 import { canvasToPngBuffer } from './utils/canvasToPngBuffer';
 import { blobToImage } from './utils/blobToImage';
 import { maskToBitmap } from './utils/maskToBitmap';
+import { Cell, isPixelPerfectCorner, strokeCells } from './utils/pixelPerfect';
+import {
+  BrushShape,
+  Gradient,
+  GradientPoint,
+  areaBounds,
+  brushCells,
+  fitGradientPoints,
+  normalizeGradient,
+  remapStops,
+  renderGradient,
+  snapAngle,
+} from './utils/gradient';
+import {
+  Pattern,
+  PatternPoint,
+  fitPatternOffset,
+  normalizePattern,
+  remapTile,
+  renderPattern,
+} from './utils/pattern';
+import {
+  Vector,
+  VectorPath,
+  VectorPoint,
+  VectorShape,
+  clampShapeMove,
+  cloneShape,
+  cloneVector,
+  insertNode,
+  moveHandle,
+  moveNode,
+  nearestOnPath,
+  normalizeShape,
+  normalizeVector,
+  renderVector,
+  reversePath,
+  removeNode,
+  shapePathData,
+  snapAnchor,
+  snapHandle,
+  snapVectorAngle,
+  toggleSmooth,
+  translateShape,
+  vectorBounds,
+  vectorNudge,
+} from './utils/vector';
+import {
+  Reference,
+  ReferenceBox,
+  clampReferenceBox,
+  fitAxisSize,
+  fitReferenceBox,
+  normalizeReference,
+  referenceAxes,
+  renderReference,
+} from './utils/reference';
 import {
   RegionMap,
   RegionPoint,
@@ -50,7 +107,137 @@ import {
 
 export type { Guide, GuideEdge, NamedLine } from './utils/gridGuides';
 
+export type { BrushShape, Gradient, GradientDither, GradientPoint, GradientShape, GradientStop } from './utils/gradient';
+
+export type { Pattern, PatternPoint } from './utils/pattern';
+
+export type { Vector, VectorAlign, VectorNode, VectorPoint, VectorShape } from './utils/vector';
+
+export type { Reference, ReferenceBox, ReferenceSlices } from './utils/reference';
+
 export type Symmetry = 'none' | 'horizontal' | 'vertical' | 'both';
+
+/**
+ * A gradient layer's settings, see getLayerGradient(). Its pixels are
+ * drawn from them; `area` is the cells it fills, as an SVG path like
+ * getData()'s.
+ */
+export type GradientLayer = Gradient & { area: string };
+
+// A gradient layer's settings as kept: the area as rows of 1 and 0, and
+// whether the points follow the area (until one is moved).
+type GradientState = Gradient & { area: number[][]; fit: boolean };
+
+/**
+ * A pattern layer's settings, see getLayerPattern(). Its pixels are drawn
+ * from them; `area` is the cells it fills, as an SVG path like getData()'s.
+ */
+export type PatternLayer = Pattern & { area: string };
+
+// A pattern layer's settings as kept, like GradientState: the offset
+// follows the area until it is moved.
+type PatternState = Pattern & { area: number[][]; fit: boolean };
+
+// Layers drawn from settings over an area, edited on the canvas with their
+// own tool: gradients and patterns.
+type FillType = 'gradient' | 'pattern';
+type FillState = GradientState | PatternState;
+
+function isPatternState(state: FillState): state is PatternState {
+  return 'tile' in state;
+}
+
+// Dragging in gradient or pattern edit mode: painting the area, drawing a
+// new start to end line, or moving a point (a pattern's `offset`).
+type FillDrag = {
+  kind: 'area' | 'line' | 'start' | 'end' | 'offset';
+  pointerId: number;
+  // Removing area cells.
+  erase: boolean;
+  // Last cell the pointer was on, or the point dragged.
+  cell: Cell;
+  // Pointer offset from the dragged point's center, so grabbing a point
+  // off center doesn't move it.
+  grab: [number, number];
+  moved: boolean;
+  // Put back by Escape.
+  before: { area: number[][]; points: Record<string, GradientPoint>; fit: boolean };
+};
+
+// Vector tools, see inputModeVectorPen() and the others.
+type VectorTool = 'pen' | 'line' | 'rectangle' | 'ellipse';
+
+// A shape a vector tool is drawing, not yet a layer.
+type VectorDraft = {
+  tool: VectorTool;
+  shape: VectorShape;
+  // The path layer the pen draws on from, else a new layer is added.
+  target: Layer | null;
+};
+
+// Dragging with the vector tools: drawing a new shape (`draw`), the pen
+// pulling out a new anchor's handles (`penNode`, `penClose` on the first
+// one), or changing the edited layer: moving it, an anchor, a handle or a
+// rectangle's or ellipse's side or corner (`box`).
+type VectorDrag = {
+  kind: 'draw' | 'penNode' | 'penClose' | 'move' | 'anchor' | 'in' | 'out' | 'box';
+  pointerId: number;
+  // Pointer position when pressed, in pixels.
+  start: VectorPoint;
+  // Anchor, or box handle (see BOX_HANDLES).
+  index: number;
+  // Put back by Escape.
+  before: VectorShape;
+  moved: boolean;
+};
+
+// Resize handles of a rectangle or ellipse, clockwise from the top left:
+// which sides each moves, -1 left or top, 1 right or bottom.
+const BOX_HANDLES: [number, number][] = [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]];
+
+// Dragging the edited reference layer: moving its box, or a side or corner
+// (see BOX_HANDLES) resizing it.
+type ReferenceDrag = {
+  kind: 'move' | 'box';
+  pointerId: number;
+  // Pointer position when pressed, in cells (fractions included).
+  start: [number, number];
+  // Box handle.
+  index: number;
+  // Put back by Escape.
+  before: ReferenceBox;
+  moved: boolean;
+};
+
+/**
+ * A faint image drawn under the pixels, ex: the frames before and after
+ * this one in an animation. See setOnionSkins().
+ */
+export type OnionSkin = {
+  // Color indexes, `height` rows of `width`; 0 is empty.
+  grid: number[][];
+  // Mixed with each pixel's color, ex: [232, 62, 62] for red.
+  tint?: [number, number, number];
+  // 0 to 1, default 0.3.
+  opacity?: number;
+};
+
+// Most time between two clicks on a guide that make a double-click.
+const GUIDE_DOUBLE_CLICK_MS = 500;
+
+// Modes that show the cell under a hovering pointer, see #drawHover().
+const HOVER_MODES = new Set<InputMode>([
+  InputMode.Pixel,
+  InputMode.Erase,
+  InputMode.Line,
+  InputMode.Rectangle,
+  InputMode.RectangleOutline,
+  InputMode.Ellipse,
+  InputMode.EllipseOutline,
+  InputMode.Fill,
+  InputMode.Gradient,
+  InputMode.Pattern,
+]);
 
 // Side of the canvas named line handles sit on. `auto` picks the side with
 // room for them.
@@ -124,11 +311,19 @@ type History = HistoryItem[];
 
 type Layer = {
   name: string
-  type: 'pixel' | 'reference'
+  type: 'pixel' | 'reference' | FillType | 'vector'
   visible: boolean
   locked: boolean
   opacity: number
   export: boolean
+  // Gradient layers: their pixels are drawn from it.
+  gradient?: GradientState
+  // Pattern layers: their pixels are drawn from it.
+  pattern?: PatternState
+  // Vector layers: their pixels are drawn from it.
+  vector?: Vector
+  // Reference layers: their pixels are drawn from it.
+  reference?: Reference
 }
 
 interface FileOptions {
@@ -162,6 +357,15 @@ interface AddLayerOptions {
   hidden?: boolean
   opacity?: number
   data?: any[]
+  // Gradient layers, see setLayerGradient(). Pixels come from it, not `data`.
+  gradient?: Partial<GradientLayer>
+  // Pattern layers, see setLayerPattern(). Pixels come from it, not `data`.
+  pattern?: Partial<PatternLayer>
+  // Vector layers, see setLayerVector(). Pixels come from it, not `data`.
+  vector?: Partial<Vector>
+  // Reference layers, see setLayerReference(). Pixels come from it, not
+  // `data`.
+  reference?: Partial<Reference>
 }
 
 interface GridItem {
@@ -227,17 +431,30 @@ export default class PgInputPixelEditor extends HTMLElement {
   @Part() $wrapper: HTMLDivElement;
   @Part() $canvas: HTMLCanvasElement;
   @Part() $editBase: HTMLCanvasElement;
+  @Part() $onion: HTMLCanvasElement;
   @Part() $preview: HTMLCanvasElement;
   @Part() $selection: SVGSVGElement;
   @Part() $selectionPath: SVGPathElement;
   @Part() $selectionPathPreview: SVGPathElement;
   @Part() $symmetryPath: SVGPathElement;
   @Part() $grid: HTMLDivElement;
+  @Part() $fill: HTMLDivElement;
+  @Part() $patternOrigin: HTMLDivElement;
+  @Part() $vector: SVGSVGElement;
+  @Part() $reference: SVGSVGElement;
+  @Part() $patternTile: SVGPathElement;
+  @Part() $gradientStart: HTMLDivElement;
+  @Part() $gradientEnd: HTMLDivElement;
+  @Part() $fillArea: SVGPathElement;
+  @Part() $gradientLine: SVGLineElement;
+  @Part() $gradientLineOutline: SVGLineElement;
 
   // Internal State
   #symmetry: Symmetry = 'none';
   // Grid lines, see setGuides() / setNamedLines().
   #guides: Guide[] = [];
+  // The guide last clicked without moving it, to find double-clicks.
+  #lastGuideClick: { guide: Guide, time: number } | null = null;
   #namedLines: NamedLine[] = [];
   #gridVisible = true;
   #gridEditing = false;
@@ -297,6 +514,41 @@ export default class PgInputPixelEditor extends HTMLElement {
   // Listeners are on the shadow root's own elements, which stay across a
   // reconnect (ex: the editor moved in the page): wire them up once.
   #wired = false;
+  // Drawn under the pixels, see setOnionSkins().
+  #onionContext: CanvasRenderingContext2D;
+  #onionSkins: OnionSkin[] = [];
+  // Freehand strokes drop L corners, see setPixelPerfect().
+  #pixelPerfect = false;
+  // While a stroke is drawn: each cell's values (by layer) before it, so
+  // cancelStroke() can put them back and pixel perfect can drop corners.
+  #strokeOriginal: Map<string, number[]> | null = null;
+  // Cells of a freehand stroke, the last few, and how often each was hit.
+  #strokePath: Cell[] = [];
+  #strokeHits = new Map<string, number>();
+  // Cell outlined under a hovering pointer, see #drawHover().
+  #hoverCell: Cell | null = null;
+  // Gradient or pattern layer being edited, see editGradient() and
+  // editPattern().
+  #fillLayer: Layer | null = null;
+  // Brush painting a fill layer's area, see setFillBrush() and
+  // setFillBrushShape().
+  #fillBrush = 1;
+  #fillBrushShape: BrushShape = 'square';
+  #fillDrag: FillDrag | null = null;
+  // Left out of the pixels shown while its new look is previewed with dots.
+  #fillHidden: Layer | null = null;
+  // Vector layer being edited, see editVector().
+  #vectorLayer: Layer | null = null;
+  // Anchor picked in the edited path, see getVectorNode().
+  #vectorNode: number | null = null;
+  // Shape a vector tool is drawing.
+  #vectorDraft: VectorDraft | null = null;
+  #vectorDrag: VectorDrag | null = null;
+  // Where the pen's next anchor would go, while a path is drawn.
+  #vectorHover: VectorPoint | null = null;
+  // Reference layer being edited, see editReference().
+  #referenceLayer: Layer | null = null;
+  #referenceDrag: ReferenceDrag | null = null;
 
   connectedCallback() {
     if (this.#wired) { return; }
@@ -304,10 +556,12 @@ export default class PgInputPixelEditor extends HTMLElement {
     const context = this.$canvas.getContext('2d');
     const editBaseContext = this.$editBase.getContext('2d');
     const previewContext = this.$preview.getContext('2d');
-    if (context === null || editBaseContext === null || previewContext === null) { return; }
+    const onionContext = this.$onion.getContext('2d');
+    if (context === null || editBaseContext === null || previewContext === null || onionContext === null) { return; }
     this.#context = context;
     this.#editBaseContext = editBaseContext;
     this.#previewContext = previewContext;
+    this.#onionContext = onionContext;
     this.#wired = true;
     // Wire Up Events
     this.$canvas.addEventListener(
@@ -330,6 +584,9 @@ export default class PgInputPixelEditor extends HTMLElement {
       'pointerleave',
       this.handlePointerLeave.bind(this)
     );
+    // The cell a hovering pen or mouse would draw on.
+    this.$canvas.addEventListener('pointermove', this.#handleHover);
+    this.$canvas.addEventListener('pointerleave', this.#clearHover);
     this.$wrapper.addEventListener(
       'focus',
       this.handleFocus.bind(this)
@@ -354,6 +611,18 @@ export default class PgInputPixelEditor extends HTMLElement {
       'pointerdown',
       this.#handleGridPointerDown.bind(this)
     );
+    // Gradient points, see editGradient().
+    this.$gradientStart.addEventListener('pointerdown', (e) => this.#handleFillHandleDown(e, 'start'));
+    this.$gradientEnd.addEventListener('pointerdown', (e) => this.#handleFillHandleDown(e, 'end'));
+    this.$gradientStart.addEventListener('keydown', (e) => this.#handleFillHandleKey(e, 'start'));
+    this.$gradientEnd.addEventListener('keydown', (e) => this.#handleFillHandleKey(e, 'end'));
+    // Pattern origin, see editPattern().
+    this.$patternOrigin.addEventListener('pointerdown', (e) => this.#handleFillHandleDown(e, 'offset'));
+    this.$patternOrigin.addEventListener('keydown', (e) => this.#handleFillHandleKey(e, 'offset'));
+    // Vector anchors, handles and corners, see editVector().
+    this.$vector.addEventListener('pointerdown', this.#handleVectorHandleDown);
+    // Reference box sides and corners, see editReference().
+    this.$reference.addEventListener('pointerdown', this.#handleReferenceHandleDown);
     this.$wrapper.addEventListener('paste', async (e: any) => {
       e.preventDefault();
       const clipboardContents = await navigator.clipboard.read();
@@ -409,6 +678,8 @@ export default class PgInputPixelEditor extends HTMLElement {
     this.$canvas.height = height;
     this.$editBase.width = width;
     this.$editBase.height = height;
+    this.$onion.width = width;
+    this.$onion.height = height;
     this.#cells = this.#context.createImageData(width, height);
     this.#editBaseCells = this.#editBaseContext.createImageData(width, height);
     this.#dirty = null;
@@ -432,6 +703,7 @@ export default class PgInputPixelEditor extends HTMLElement {
       this.#redraw();
     }
     this.#applySize();
+    this.#drawOnion();
     // Guides follow the edges they are relative to.
     this.#renderGrid();
   }
@@ -452,10 +724,14 @@ export default class PgInputPixelEditor extends HTMLElement {
     this.$selection.setAttribute('viewBox', `0 0 ${this.width * total} ${this.height * total}`);
     this.#updateSymmetryGuide();
     this.#renderSelection();
+    this.#renderFillEdit();
+    this.#renderVectorEdit();
+    this.#renderReferenceEdit();
     if (!this.$selectionPathPreview.classList.contains('hide')) {
       this.$selectionPathPreview.setAttribute('d', this.#selectionPathData(this.#selectionPreview));
     }
     // A preview being shown is drawn again by the next pointer move.
+    this.#hoverCell = null;
     this.#clearShapePreview();
     this.#clearStampPreview();
     this.#drawGuides();
@@ -519,6 +795,24 @@ export default class PgInputPixelEditor extends HTMLElement {
     // rows/columns are dropped when shrinking and missing rows/columns are
     // backfilled with 0 when growing, before anything reads from them.
     this.#data.forEach((layer) => this.#resizeGrid(layer, this.width, this.height));
+    this.#layers.forEach((layer) => {
+      const state = this.#fillState(layer);
+      if (state) {
+        this.#resizeGrid(state.area, this.width, this.height);
+      }
+    });
+    // Vector shapes and references past the old edges show again, those
+    // past the new ones are clipped.
+    this.#layers.forEach((layer, index) => {
+      if ((layer.vector || layer.reference) && this.#data[index]) {
+        const grid = layer.vector
+          ? renderVector(layer.vector, this.width, this.height)
+          : renderReference(layer.reference!, this.width, this.height);
+        grid.forEach((row, y) => row.forEach((color, x) => {
+          this.#data[index][y][x] = color;
+        }));
+      }
+    });
     this.#resizeGrid(this.#export, this.width, this.height);
     this.#resizeGrid(this.#selection, this.width, this.height);
     this.#resizeGrid(this.#selectionPreview, this.width, this.height);
@@ -551,6 +845,8 @@ export default class PgInputPixelEditor extends HTMLElement {
     if (exportChanged) {
       this.#delayedChange();
     }
+    // Colors may have changed.
+    this.#drawOnion();
   }
 
   #isLayerVisible(layerIndex: number) {
@@ -562,8 +858,10 @@ export default class PgInputPixelEditor extends HTMLElement {
    * Color index shown on screen at x, y: topmost visible non-empty layer.
    */
   #getDisplayColor(x: number, y: number) {
+    const hidden = this.#fillHidden;
     for (let l = this.#data.length - 1; l >= 0; l--) {
       if (!this.#isLayerVisible(l)) { continue; }
+      if (hidden && this.#layers[l] === hidden) { continue; }
       const color = this.#data[l][y][x];
       if (color !== 0) {
         return color;
@@ -574,14 +872,17 @@ export default class PgInputPixelEditor extends HTMLElement {
 
   /**
    * Active layers can only be drawn on when they exist, are visible and
-   * are not locked.
+   * are not locked. Gradient, pattern, vector and reference layers draw their own
+   * pixels.
    */
   #canEditActiveLayers() {
     if (this.#data.length === 0) { return false; }
     return this.#layer.every((index) => {
       if (index < 0 || index >= this.#data.length) { return false; }
       const layer = this.#layers[index];
-      return !layer || (layer.visible !== false && !layer.locked);
+      return !layer || (layer.visible !== false && !layer.locked
+        && layer.type !== 'gradient' && layer.type !== 'pattern' && layer.type !== 'vector'
+        && layer.type !== 'reference');
     });
   }
 
@@ -658,6 +959,11 @@ export default class PgInputPixelEditor extends HTMLElement {
       // throw new Error(`Invalid y; ${y} > ${this.height} or ${x} < 0`);
     }
     // Verify this is the only place setting pixel data!
+    const original = this.#strokeOriginal;
+    const key = `${x},${y}`;
+    if (original && !original.has(key)) {
+      original.set(key, this.#data.map((layer) => layer[y][x]));
+    }
     layers.forEach((layer) => {
       this.#data[layer][y][x] = color;
     });
@@ -932,6 +1238,8 @@ export default class PgInputPixelEditor extends HTMLElement {
 
   async handleKeyDown(event: KeyboardEvent) {
     if (this.#handleGridKey(event)) { return; }
+    if (this.#handleVectorKey(event)) { return; }
+    if (this.#handleReferenceKey(event)) { return; }
     this.#isShift = true;
     switch (event.key) {
       case ' ':
@@ -939,9 +1247,24 @@ export default class PgInputPixelEditor extends HTMLElement {
         event.preventDefault();
         break;
       case 'Escape':
-        // Not when it just ended grid editing.
+        // Puts back a gradient or pattern drag, then stops editing it.
+        if (this.#fillDrag) {
+          this.#finishFillDrag(true);
+          event.preventDefault();
+          break;
+        }
+        if (this.#fillLayer && !event.defaultPrevented) {
+          const type = this.#fillLayer.type;
+          this.#editFill(null);
+          this.dispatchEvent(new CustomEvent(`${type}edit`, { detail: { index: null } }));
+          event.preventDefault();
+          break;
+        }
+        // Not when it just ended grid editing. Handled, so the host
+        // doesn't act on the same press (ex: change tools).
         if (!event.defaultPrevented && this.hasSelection()) {
           this.clearSelection();
+          event.preventDefault();
         }
         break;
       case 'Delete':
@@ -1036,12 +1359,23 @@ export default class PgInputPixelEditor extends HTMLElement {
       }
       return;
     }
+    // A pen's side (barrel) button picks the color under the tip.
+    if (event.pointerType === 'pen' && (event.buttons & 2) && !(event.buttons & 32)) {
+      const [pickX, pickY] = this.#getCell(event);
+      this.#pickColor(pickX, pickY);
+      event.preventDefault();
+      return;
+    }
     if (event.buttons !== 1 && event.buttons !== 32) {
       event.preventDefault();
       event.stopPropagation();
       return;
     }
     if (this.#data.length === 0) { return; }
+    // The reference tool, and the cursor tool on reference layers.
+    if (this.#handleReferenceDown(event)) { return; }
+    // Vector tools, and the cursor tool on vector layers.
+    if (this.#handleVectorDown(event)) { return; }
     // Locked or hidden layers can still be selected from, never drawn on.
     const isSelectMode = this.#inputMode === InputMode.Cursor
       || this.#inputMode === InputMode.SelectRectangle
@@ -1053,6 +1387,10 @@ export default class PgInputPixelEditor extends HTMLElement {
       const [pickX, pickY] = this.#getCell(event);
       this.#pickColor(pickX, pickY);
       event.preventDefault();
+      return;
+    }
+    if (this.#fillTypeOf(this.#inputMode)) {
+      this.#handleFillDown(event);
       return;
     }
     if (!isSelectMode && !this.#canEditActiveLayers()) {
@@ -1071,6 +1409,11 @@ export default class PgInputPixelEditor extends HTMLElement {
     if (newX >= this.width) { newX = this.width - 1; }
     if (newY >= this.height) { newY = this.height - 1; }
     this.#isPressed = true;
+    this.#clearHover();
+    // Every pixel the stroke changes, see cancelStroke().
+    this.#strokeOriginal = new Map();
+    this.#strokePath = [];
+    this.#strokeHits.clear();
     this.#pointerId = event.pointerId;
     this.#isErasing = this.#inputMode === InputMode.Erase || event.buttons === 32;
     this.#startColor = this.#data[this.#layer[0]][newY][newX];
@@ -1117,7 +1460,7 @@ export default class PgInputPixelEditor extends HTMLElement {
         break;
       case InputMode.Pixel:
       case InputMode.Erase:
-        this.#paint(newX, newY, color);
+        this.#strokeTo(newX, newY, color);
         break;
       case InputMode.Stamp:
         this.#inputStamp.forEach((point) => {
@@ -1331,6 +1674,9 @@ export default class PgInputPixelEditor extends HTMLElement {
     this.#y = -1;
     this.#pointerId = -1;
     this.#isPressed = false;
+    this.#strokeOriginal = null;
+    this.#strokePath = [];
+    this.#strokeHits.clear();
     this.cleanupPointerGlobal();
     // A preview not covered by the painted shape (ex: released on the start
     // cell after dragging away) would otherwise stay on screen.
@@ -1436,19 +1782,31 @@ export default class PgInputPixelEditor extends HTMLElement {
           this.#setSelectionPreview([...this.#lassoOutlineList, ...closing]);
           break;
         }
+        // Every cell between pointer positions, so fast strokes leave
+        // no gaps.
         case InputMode.Pixel:
-        case InputMode.Erase:
-          for (var point of points) {
-            this.#paint(point[0], point[1], color);
-          }
-          break;
-        case InputMode.Stamp:
-          for (var point of points) {
-            this.#inputStamp.forEach((arr) => {
-              this.#paint(point[0] + arr[0], point[1] + arr[1], color);
+        case InputMode.Erase: {
+          let from: [number, number] = [x, y];
+          for (const point of points) {
+            strokeCells(from[0], from[1], point[0], point[1]).forEach((cell) => {
+              this.#strokeTo(cell.x, cell.y, color);
             });
+            from = point;
           }
           break;
+        }
+        case InputMode.Stamp: {
+          let from: [number, number] = [x, y];
+          for (const point of points) {
+            strokeCells(from[0], from[1], point[0], point[1]).forEach((cell) => {
+              this.#inputStamp.forEach((arr) => {
+                this.#paint(cell.x + arr[0], cell.y + arr[1], color);
+              });
+            });
+            from = point;
+          }
+          break;
+        }
         case InputMode.Line:
         case InputMode.Rectangle:
         case InputMode.RectangleOutline:
@@ -1781,6 +2139,2221 @@ export default class PgInputPixelEditor extends HTMLElement {
     });
   }
 
+  /**
+   * Draw the next cell of a freehand stroke (pencil, eraser). Pixel
+   * perfect puts back the corner of any L the last three cells make.
+   */
+  #strokeTo(x: number, y: number, color: number) {
+    this.#paint(x, y, color);
+    const hits = this.#strokeHits;
+    const key = `${x},${y}`;
+    hits.set(key, (hits.get(key) ?? 0) + 1);
+    const path = this.#strokePath;
+    path.push({ x, y });
+    if (this.#pixelPerfect && path.length >= 3) {
+      const [a, b, c] = path.slice(-3);
+      if (isPixelPerfectCorner(a, b, c)) {
+        const cornerKey = `${b.x},${b.y}`;
+        const left = (hits.get(cornerKey) ?? 1) - 1;
+        hits.set(cornerKey, left);
+        // Drawn again elsewhere in the stroke: kept.
+        if (left === 0) {
+          getSymmetryPoints(b.x, b.y, this.width, this.height, this.#symmetry).forEach(([px, py]) => {
+            // A mirror that is a cell of the stroke itself stays.
+            if (px !== b.x || py !== b.y) {
+              if ((hits.get(`${px},${py}`) ?? 0) > 0) { return; }
+            }
+            this.#restoreCell(px, py);
+          });
+        }
+        path.splice(path.length - 2, 1);
+      }
+    }
+    if (path.length > 3) {
+      path.splice(0, path.length - 3);
+    }
+  }
+
+  /**
+   * Put back a cell's pixels from before the stroke being drawn.
+   */
+  #restoreCell(x: number, y: number) {
+    const original = this.#strokeOriginal;
+    const key = `${x},${y}`;
+    const values = original?.get(key);
+    if (!original || !values) { return; }
+    original.delete(key);
+    values.forEach((value, layer) => {
+      if (this.#data[layer]) {
+        this.#data[layer][y][x] = value;
+      }
+    });
+    this.#drawCell(x, y);
+    this.#updateExport(x, y);
+    this.#delayedChange();
+  }
+
+  /**
+   * Stop the stroke being drawn, if any, and put back every pixel it
+   * changed. Ex: a second finger turning a touch into a pinch.
+   */
+  cancelStroke() {
+    if (!this.#isPressed) { return; }
+    const original = this.#strokeOriginal;
+    if (original) {
+      [...original.keys()].forEach((key) => {
+        const [x, y] = key.split(',').map(Number);
+        this.#restoreCell(x, y);
+      });
+    }
+    this.#cancelPointer();
+  }
+
+  /**
+   * Pixel perfect pencil and eraser strokes: the corner of each L a
+   * freehand line makes is left out, so it stays one pixel wide.
+   */
+  setPixelPerfect(pixelPerfect: boolean) {
+    this.#pixelPerfect = pixelPerfect;
+  }
+
+  getPixelPerfect() {
+    return this.#pixelPerfect;
+  }
+
+  /**
+   * Show faint images under the pixels, ex: the frames before and after
+   * this one in an animation, in the editor's colors. Later skins are
+   * drawn over earlier ones; grids of another size are left out. Pass []
+   * to remove them.
+   */
+  setOnionSkins(skins: OnionSkin[]) {
+    this.#onionSkins = skins;
+    this.#drawOnion();
+  }
+
+  #drawOnion() {
+    const context = this.#onionContext;
+    if (!context) { return; }
+    const { width, height } = this.$onion;
+    const skins = this.#onionSkins.filter(({ grid }) => grid.length === this.height
+      && grid.every((row) => row.length === this.width));
+    if (!skins.length) {
+      context.clearRect(0, 0, width, height);
+      return;
+    }
+    const image = context.createImageData(width, height);
+    const data = image.data;
+    skins.forEach(({ grid, tint, opacity = 0.3 }) => {
+      grid.forEach((row, y) => {
+        row.forEach((index, x) => {
+          if (index === 0) { return; }
+          const [r, g, b, a] = this.#colors[index] ?? EMPTY_COLOR;
+          const alpha = a * opacity;
+          if (alpha === 0) { return; }
+          const color = tint
+            ? [(r + tint[0]) / 2, (g + tint[1]) / 2, (b + tint[2]) / 2]
+            : [r, g, b];
+          // Over what earlier skins drew.
+          const i = (y * width + x) * 4;
+          const below = data[i + 3] / 255;
+          const out = alpha + below * (1 - alpha);
+          for (let c = 0; c < 3; c++) {
+            data[i + c] = Math.round((color[c] * alpha + data[i + c] * below * (1 - alpha)) / out);
+          }
+          data[i + 3] = Math.round(out * 255);
+        });
+      });
+    });
+    context.putImageData(image, 0, 0);
+  }
+
+  /**
+   * Outline the cell (and its mirrors) a hovering pen or mouse would draw
+   * on, for the drawing tools.
+   */
+  #handleHover = (event: PointerEvent) => {
+    if (this.#isPressed || this.#fillDrag || this.#vectorDrag || this.#referenceDrag) { return; }
+    // Over the edited reference's box: it can be dragged.
+    if (this.#referenceLayer) {
+      const [cellX, cellY] = this.#getCell(event, false);
+      this.$wrapper.classList.toggle('reference-hover', this.#isOnReference(cellX, cellY));
+    }
+    // The pen's next segment follows the pointer.
+    const draft = this.#vectorDraft;
+    if (draft?.tool === 'pen' && draft.shape.type === 'path' && event.buttons === 0) {
+      const point = this.#vectorPointAt(event);
+      const last = draft.shape.nodes[draft.shape.nodes.length - 1];
+      const hover = this.#clampAnchor(event.shiftKey && last ? snapVectorAngle(last.point, point) : point);
+      if (hover[0] !== this.#vectorHover?.[0] || hover[1] !== this.#vectorHover?.[1]) {
+        this.#vectorHover = hover;
+        this.#renderVectorEdit();
+      }
+    }
+    if (this.#gridEditing || event.buttons !== 0 || event.pointerType === 'touch'
+      || !HOVER_MODES.has(this.#inputMode) || this.#data.length === 0) {
+      this.#clearHover();
+      return;
+    }
+    const [x, y] = this.#getCell(event, false);
+    if (x < 0 || y < 0 || x >= this.width || y >= this.height) {
+      this.#clearHover();
+      return;
+    }
+    if (this.#hoverCell?.x === x && this.#hoverCell?.y === y) { return; }
+    this.#drawHover(x, y);
+  };
+
+  #drawHover(x: number, y: number) {
+    this.#hoverCell = { x, y };
+    const totalSize = this.size + this.gridSize;
+    const context = this.#getPreviewContext();
+    context.clearRect(0, 0, this.$preview.width, this.$preview.height);
+    context.lineWidth = 1;
+    if (this.#drawBrushHover(context, x, y)) { return; }
+    getSymmetryPoints(x, y, this.width, this.height, this.#symmetry).forEach(([px, py]) => {
+      const left = px * totalSize;
+      const top = py * totalSize;
+      // Dark then light, seen on any color.
+      context.strokeStyle = '#1B79C8';
+      context.strokeRect(left + 0.5, top + 0.5, this.size - 1, this.size - 1);
+      if (this.size >= 5) {
+        context.strokeStyle = WHITE;
+        context.strokeRect(left + 1.5, top + 1.5, this.size - 3, this.size - 3);
+      }
+    });
+  }
+
+  #clearHover = () => {
+    if (!this.#hoverCell) { return; }
+    this.#hoverCell = null;
+    if (!this.#isPressed && !this.#previousShapePreview) {
+      this.#releasePreview();
+    }
+  };
+
+  /**
+   * Outline of the gradient and pattern tools' brush around x, y,
+   * instead of the cell outline. False when the brush isn't used (another
+   * tool, or a press would use the selection as the area).
+   */
+  #drawBrushHover(context: CanvasRenderingContext2D, x: number, y: number) {
+    if (!this.#fillTypeOf(this.#inputMode)) { return false; }
+    if (!this.#fillLayer && this.hasSelection()) { return false; }
+    const cells = brushCells(this.#fillBrush, this.#fillBrushShape);
+    const shift = Math.floor((this.#fillBrush - 1) / 2);
+    const size = Math.max(1, Math.round(this.#fillBrush));
+    const grid = fillGrid(size, size);
+    cells.forEach(([dx, dy]) => {
+      grid[dy + shift][dx + shift] = 1;
+    });
+    const totalSize = this.size + this.gridSize;
+    const path = new Path2D(bitmaskToPath(grid, { scale: totalSize })[0] ?? '');
+    context.save();
+    context.translate((x - shift) * totalSize, (y - shift) * totalSize);
+    context.strokeStyle = WHITE;
+    context.lineWidth = 3;
+    context.stroke(path);
+    context.strokeStyle = '#1B79C8';
+    context.lineWidth = 1;
+    context.stroke(path);
+    context.restore();
+    return true;
+  }
+
+  /**
+   * Fill layer type a tool edits: the gradient tool gradients, the pattern
+   * tool patterns. Null for other tools.
+   */
+  #fillTypeOf(mode: InputMode): FillType | null {
+    if (mode === InputMode.Gradient) { return 'gradient'; }
+    if (mode === InputMode.Pattern) { return 'pattern'; }
+    return null;
+  }
+
+  #setInputMode(mode: InputMode) {
+    const changed = this.#inputMode !== mode;
+    this.#inputMode = mode;
+    // A fill layer's points and area are edited with its own tool.
+    if (this.#fillLayer && this.#fillLayer.type !== this.#fillTypeOf(mode)) {
+      this.#editFill(null);
+    }
+    // Another tool finishes the path being drawn.
+    if (changed && this.#vectorDraft) {
+      this.#finishVectorDraft();
+    }
+    // Vector layers are edited with the cursor and vector tools.
+    if (this.#vectorLayer && mode !== InputMode.Cursor && !this.#vectorToolOf(mode)) {
+      this.#editVectorLayer(null);
+    }
+    // Reference layers with the cursor and reference tools.
+    if (this.#referenceLayer && mode !== InputMode.Cursor && mode !== InputMode.Reference) {
+      this.#editReferenceLayer(null);
+    }
+  }
+
+  // Gradient layers
+
+  /**
+   * A gradient layer's settings, null for other layers. Its pixels (see
+   * getData()) are drawn from them.
+   */
+  getLayerGradient(index: number): GradientLayer | null {
+    const state = this.#layers[index]?.gradient;
+    if (!state) { return null; }
+    return {
+      shape: state.shape,
+      start: [...state.start],
+      end: [...state.end],
+      stops: state.stops.map((stop) => ({ ...stop })),
+      dither: state.dither,
+      area: bitmaskToPath(state.area, { scale: 1 })[0] ?? '',
+    };
+  }
+
+  /**
+   * Change a gradient layer's settings and redraw its pixels. Points left
+   * out follow the area until they are first moved.
+   * @param index Layer index
+   * @param gradient Settings to change, ex: `{ shape: 'radial' }`
+   */
+  setLayerGradient(index: number, gradient: Partial<GradientLayer>) {
+    const state = this.#layers[index]?.gradient;
+    if (!state) { return; }
+    const { area, ...rest } = gradient;
+    if (typeof area === 'string') {
+      state.area = this.#areaFromPath(area);
+    }
+    Object.assign(state, normalizeGradient({ ...state, ...rest }));
+    if (rest.start || rest.end) {
+      state.fit = false;
+    } else if (state.fit) {
+      this.#fitFill(state);
+    }
+    this.#renderFill(index);
+    this.#renderFillEdit();
+  }
+
+  /**
+   * Edit a gradient layer on the canvas (with the gradient tool): drag its
+   * start and end points, paint its area (Ctrl or a pen's eraser removes),
+   * Shift+drag a new start to end line. Shift held while a line or point
+   * is dragged locks it to horizontal, vertical, 45° or 2:1 (26.57°). Also
+   * makes it the active layer.
+   * null stops editing, a pattern too.
+   */
+  editGradient(index: number | null) {
+    const layer = index === null ? null : this.#layers[index] ?? null;
+    if (layer && !layer.gradient) { return; }
+    this.#editFill(layer);
+  }
+
+  /**
+   * Index of the gradient layer being edited, null when none is.
+   */
+  getGradientEditing() {
+    return this.#fillEditing('gradient');
+  }
+
+  // Pattern layers
+
+  /**
+   * A pattern layer's settings, null for other layers. Its pixels (see
+   * getData()) are drawn from them.
+   */
+  getLayerPattern(index: number): PatternLayer | null {
+    const state = this.#layers[index]?.pattern;
+    if (!state) { return null; }
+    return {
+      tile: state.tile.map((row) => [...row]),
+      offset: [...state.offset],
+      source: state.source,
+      area: bitmaskToPath(state.area, { scale: 1 })[0] ?? '',
+    };
+  }
+
+  /**
+   * Change a pattern layer's settings and redraw its pixels, ex: a new
+   * `tile` when what it was made from changed. The offset follows the area
+   * until it is first moved; `offset: null` makes it follow again.
+   * @param index Layer index
+   * @param pattern Settings to change, ex: `{ tile: [[1, 0], [0, 1]] }`
+   */
+  setLayerPattern(index: number, pattern: Partial<Omit<PatternLayer, 'offset'>> & { offset?: PatternPoint | null }) {
+    const state = this.#layers[index]?.pattern;
+    if (!state) { return; }
+    const { area, offset, tile, source } = pattern;
+    if (typeof area === 'string') {
+      state.area = this.#areaFromPath(area);
+    }
+    Object.assign(state, normalizePattern({
+      tile: tile ?? state.tile,
+      offset: offset ?? state.offset,
+      source: source ?? state.source,
+    }));
+    if (offset) {
+      state.fit = false;
+    } else if (offset === null || state.fit) {
+      state.fit = true;
+      this.#fitFill(state);
+    }
+    this.#renderFill(index);
+    this.#renderFillEdit();
+  }
+
+  /**
+   * Edit a pattern layer on the canvas (with the pattern tool): drag its
+   * origin, where a tile's top left corner sits, paint its area (Ctrl or a
+   * pen's eraser removes), Shift+click or drag to move the origin there.
+   * Also makes it the active layer.
+   * null stops editing, a gradient too.
+   */
+  editPattern(index: number | null) {
+    const layer = index === null ? null : this.#layers[index] ?? null;
+    if (layer && !layer.pattern) { return; }
+    this.#editFill(layer);
+  }
+
+  /**
+   * Index of the pattern layer being edited, null when none is.
+   */
+  getPatternEditing() {
+    return this.#fillEditing('pattern');
+  }
+
+  // Fill layers: gradients and patterns
+
+  /**
+   * Size of the brush painting a gradient's or pattern's area, 1 (one
+   * cell) to 64 cells across.
+   */
+  setFillBrush(size: number) {
+    this.#fillBrush = Math.max(1, Math.min(64, Math.round(size) || 1));
+    this.#hoverCell = null;
+  }
+
+  getFillBrush() {
+    return this.#fillBrush;
+  }
+
+  /**
+   * Shape of the brush painting a gradient's or pattern's area: 'square'
+   * (default) or 'circle'.
+   */
+  setFillBrushShape(shape: BrushShape) {
+    this.#fillBrushShape = shape === 'circle' ? 'circle' : 'square';
+    this.#hoverCell = null;
+  }
+
+  getFillBrushShape(): BrushShape {
+    return this.#fillBrushShape;
+  }
+
+  /**
+   * Turn a gradient, pattern or vector layer into a pixel layer keeping its
+   * pixels, ex: for an animation's keyframes.
+   */
+  rasterizeLayer(index: number) {
+    const layer = this.#layers[index];
+    if (!layer || (!this.#fillState(layer) && !layer.vector && !layer.reference)) { return; }
+    if (this.#referenceLayer === layer) {
+      this.#editReferenceLayer(null);
+    }
+    if (this.#fillLayer === layer) {
+      this.#editFill(null);
+    }
+    if (this.#vectorLayer === layer) {
+      this.#editVectorLayer(null);
+    }
+    if (this.#vectorDraft?.target === layer) {
+      this.#vectorDraft = null;
+      this.#clearShapePreview();
+    }
+    layer.type = 'pixel';
+    delete layer.gradient;
+    delete layer.pattern;
+    delete layer.vector;
+    delete layer.reference;
+  }
+
+  #fillState(layer: Layer | null | undefined): FillState | undefined {
+    return layer?.gradient ?? layer?.pattern;
+  }
+
+  #fillEditing(type: FillType) {
+    const layer = this.#fillLayer;
+    const index = layer?.type === type ? this.#layers.indexOf(layer) : -1;
+    return index === -1 ? null : index;
+  }
+
+  /**
+   * Edit a fill layer's points and area on the canvas, see editGradient()
+   * and editPattern(). null stops editing.
+   */
+  #editFill(layer: Layer | null) {
+    if (this.#fillDrag) {
+      this.#finishFillDrag(true);
+    }
+    this.#fillLayer = layer;
+    const index = layer ? this.#layers.indexOf(layer) : -1;
+    if (index !== -1) {
+      this.#layer = [index];
+    }
+    this.#hoverCell = null;
+    this.#renderFillEdit();
+  }
+
+  #areaFromPath(path: string) {
+    return path ? maskToBitmap(path, this.width, this.height) : fillGrid(this.width, this.height);
+  }
+
+  #toGradientState(value?: Partial<GradientLayer>): GradientState {
+    const area = this.#areaFromPath(typeof value?.area === 'string' ? value.area : '');
+    const state: GradientState = { ...normalizeGradient(value ?? {}), area, fit: !value?.start && !value?.end };
+    if (state.fit) {
+      this.#fitFill(state);
+    }
+    return state;
+  }
+
+  #toPatternState(value?: Partial<PatternLayer>): PatternState {
+    const area = this.#areaFromPath(typeof value?.area === 'string' ? value.area : '');
+    const state: PatternState = { ...normalizePattern(value ?? {}), area, fit: !value?.offset };
+    if (state.fit) {
+      this.#fitFill(state);
+    }
+    return state;
+  }
+
+  /**
+   * Points that follow the area: a gradient's start and end across it, a
+   * pattern's origin at its top left.
+   */
+  #fitFill(state: FillState) {
+    if (isPatternState(state)) {
+      const offset = fitPatternOffset(state.area);
+      if (offset) {
+        state.offset = offset;
+      }
+      return;
+    }
+    const points = fitGradientPoints(state.shape, state.area);
+    if (points) {
+      state.start = points.start;
+      state.end = points.end;
+    }
+  }
+
+  /**
+   * Color index of every cell as a fill layer draws it.
+   */
+  #fillGrid(state: FillState) {
+    return isPatternState(state)
+      ? renderPattern(state, state.area, this.width, this.height)
+      : renderGradient(state, state.area, this.width, this.height);
+  }
+
+  /**
+   * A fill layer's points by name: a gradient's `start` and `end`, a
+   * pattern's `offset`. The state's own arrays.
+   */
+  #fillPoints(state: FillState): Record<string, GradientPoint> {
+    return isPatternState(state) ? { offset: state.offset } : { start: state.start, end: state.end };
+  }
+
+  /**
+   * Draw a fill layer's pixels from its settings, only cells that change.
+   */
+  #renderFill(index: number) {
+    const state = this.#fillState(this.#layers[index]);
+    const data = this.#data[index];
+    if (!state || !data) { return; }
+    const grid = this.#fillGrid(state);
+    for (let y = 0; y < this.height; y++) {
+      for (let x = 0; x < this.width; x++) {
+        if (data[y][x] !== grid[y][x]) {
+          this.#setPixel(x, y, grid[y][x], [index]);
+        }
+      }
+    }
+  }
+
+  /**
+   * Show the fill layer being edited: its area outlined, and a gradient's
+   * points and the line between them, or a pattern's origin and the tile
+   * there.
+   */
+  #renderFillEdit() {
+    const layer = this.#fillLayer;
+    const state = layer && this.#layers.includes(layer) ? this.#fillState(layer) : undefined;
+    const pattern = state && isPatternState(state) ? state : null;
+    const gradient = state && !isPatternState(state) ? state : null;
+    this.$fill.classList.toggle('hide', !state);
+    this.$fillArea.classList.toggle('hide', !state);
+    for (const element of [this.$gradientStart, this.$gradientEnd, this.$gradientLine, this.$gradientLineOutline]) {
+      element.classList.toggle('hide', !gradient);
+    }
+    this.$patternOrigin.classList.toggle('hide', !pattern);
+    this.$patternTile.classList.toggle('hide', !pattern?.tile.length);
+    this.$wrapper.classList.toggle('fill-editing', !!state);
+    if (!state) { return; }
+    const totalSize = this.size + this.gridSize;
+    // Points sit on grid line crossings, the middle of the grid lines.
+    const line = (value: number) => `${value * totalSize - this.gridSize / 2}`;
+    const place = (handle: HTMLDivElement, [x, y]: GradientPoint) => {
+      handle.style.left = gridLineToCss(x);
+      handle.style.top = gridLineToCss(y);
+    };
+    this.$fillArea.setAttribute('d', this.#selectionPathData(state.area));
+    if (pattern) {
+      const [x, y] = pattern.offset;
+      const width = (pattern.tile[0]?.length ?? 0) * totalSize;
+      const height = pattern.tile.length * totalSize;
+      this.$patternTile.setAttribute('d', `M${line(x)},${line(y)}h${width}v${height}h${-width}Z`);
+      place(this.$patternOrigin, pattern.offset);
+      this.$patternOrigin.setAttribute('aria-label', `Pattern origin ${x}, ${y}`);
+      this.$patternOrigin.title = 'Origin, where a tile starts (drag, or arrow keys)';
+      return;
+    }
+    if (!gradient) { return; }
+    for (const element of [this.$gradientLineOutline, this.$gradientLine]) {
+      element.setAttribute('x1', line(gradient.start[0]));
+      element.setAttribute('y1', line(gradient.start[1]));
+      element.setAttribute('x2', line(gradient.end[0]));
+      element.setAttribute('y2', line(gradient.end[1]));
+    }
+    place(this.$gradientStart, gradient.start);
+    place(this.$gradientEnd, gradient.end);
+    const shape = gradient.shape === 'radial' ? 'Center' : 'Start';
+    this.$gradientStart.setAttribute('aria-label', `Gradient ${shape.toLowerCase()} ${gradient.start[0]}, ${gradient.start[1]}`);
+    this.$gradientStart.title = `${shape} (drag, or arrow keys)`;
+    this.$gradientEnd.setAttribute('aria-label', `Gradient end ${gradient.end[0]}, ${gradient.end[1]}`);
+    this.$gradientEnd.title = 'End (drag, or arrow keys)';
+  }
+
+  /**
+   * Show a fill layer's pixels as the preview dots, each in its color. The
+   * layer's own pixels are left out meanwhile, see #fillHidden.
+   */
+  #previewFill(layer: Layer) {
+    const state = this.#fillState(layer);
+    if (!state) { return; }
+    if (this.#fillHidden !== layer) {
+      this.#fillHidden = layer;
+      this.#drawArea(state.area);
+    }
+    this.#previewGrid(this.#fillGrid(state));
+    this.#renderFillEdit();
+  }
+
+  /**
+   * Show each cell of a grid of color indexes as a preview dot in its
+   * color, the shape tools' preview. 0 and clear colors show nothing.
+   */
+  #previewGrid(grid: number[][]) {
+    const pixels: Pixel[] = [];
+    grid.forEach((row, y) => row.forEach((color, x) => {
+      if (color !== 0 && (this.#colors[color]?.[3] ?? 0) > 0) {
+        pixels.push({ x, y });
+      }
+    }));
+    const area = this.#getArea(pixels);
+    this.#previousShapePreview = area;
+    if (!area) {
+      this.#releasePreview();
+    } else {
+      const totalSize = this.size + this.gridSize;
+      const context = this.#getPreviewContext();
+      context.clearRect(0, 0, this.$preview.width, this.$preview.height);
+      const center = this.size / 2;
+      const outerRadius = Math.max(1, this.size * 0.3);
+      const innerRadius = Math.max(0.5, outerRadius - 1);
+      pixels.forEach(({ x, y }) => {
+        const [r, g, b, a] = this.#colors[grid[y][x]];
+        context.fillStyle = WHITE;
+        context.beginPath();
+        context.arc(x * totalSize + center, y * totalSize + center, outerRadius, 0, 2 * Math.PI);
+        context.fill();
+        context.fillStyle = `rgba(${r}, ${g}, ${b}, ${a})`;
+        context.beginPath();
+        context.arc(x * totalSize + center, y * totalSize + center, innerRadius, 0, 2 * Math.PI);
+        context.fill();
+      });
+    }
+  }
+
+  /**
+   * Show the cells set in `area` again, ex: after the layer showing there
+   * was hidden or shown.
+   */
+  #drawArea(area: number[][]) {
+    area.forEach((row, y) => row.forEach((value, x) => {
+      if (value && y < this.height && x < this.width) {
+        this.#drawCell(x, y);
+      }
+    }));
+  }
+
+  /**
+   * Add (or with `erase` remove) the brush around each cell to the area
+   * of the fill layer being edited.
+   */
+  #paintFillArea(cells: Cell[], erase: boolean) {
+    const layer = this.#fillLayer;
+    const state = this.#fillState(layer);
+    if (!layer || !state) { return; }
+    const brush = brushCells(this.#fillBrush, this.#fillBrushShape);
+    const value = erase ? 0 : 1;
+    let changed = false;
+    cells.forEach(({ x, y }) => {
+      brush.forEach(([dx, dy]) => {
+        const cellX = x + dx;
+        const cellY = y + dy;
+        if (cellX < 0 || cellY < 0 || cellX >= this.width || cellY >= this.height) { return; }
+        if (state.area[cellY][cellX] !== value) {
+          state.area[cellY][cellX] = value;
+          changed = true;
+        }
+      });
+    });
+    if (!changed) { return; }
+    if (state.fit) {
+      this.#fitFill(state);
+    }
+    this.#renderFill(this.#layers.indexOf(layer));
+    this.#renderFillEdit();
+  }
+
+  #handleFillDown(event: PointerEvent) {
+    const type = this.#fillTypeOf(this.#inputMode);
+    if (!type) { return; }
+    const [x, y] = this.#getCell(event, false);
+    if (x < 0 || y < 0 || x >= this.width || y >= this.height) { return; }
+    let fromSelection = false;
+    if (!this.#fillLayer) {
+      const selection = this.hasSelection() ? cloneGrid(this.#selection) : null;
+      // The host adds the layer (and calls editGradient() or
+      // editPattern()), or cancels.
+      const start = new CustomEvent(`${type}start`, {
+        cancelable: true,
+        detail: { x, y, selection: selection !== null },
+      });
+      this.dispatchEvent(start);
+      if (!start.defaultPrevented) {
+        if (type === 'gradient') {
+          this.addLayer({ name: 'Gradient', type, gradient: { stops: [{ offset: 0, color: this.#color }, { offset: 1, color: 0 }] } });
+        } else {
+          this.addLayer({ name: 'Pattern', type });
+        }
+        this.#editFill(this.#layers[this.#layers.length - 1]);
+      }
+      // Set by the handler above, which TypeScript can't see.
+      const created = this.#fillLayer as Layer | null;
+      const state = this.#fillState(created);
+      if (!created || !state) { return; }
+      // A selection is the new layer's area.
+      if (selection && !areaBounds(state.area)) {
+        state.area = selection;
+        state.fit = true;
+        this.#fitFill(state);
+        this.#renderFill(this.#layers.indexOf(created));
+        this.clearSelection();
+        this.#renderFillEdit();
+        fromSelection = true;
+      }
+    }
+    const layer = this.#fillLayer!;
+    const state = this.#fillState(layer);
+    if (!state || layer.type !== type || layer.locked || layer.visible === false) { return; }
+    event.preventDefault();
+    this.#clearHover();
+    if (fromSelection || event.shiftKey) {
+      // A gradient's new line, or a pattern's origin, starts on the grid
+      // line crossing nearest the press.
+      const point = this.#fillPointAt(event, [0, 0]);
+      if (isPatternState(state)) {
+        this.#startFillDrag(event, 'offset', { x: point[0], y: point[1] });
+        // A click moves the origin too.
+        this.#fillDrag!.moved = point[0] !== state.offset[0] || point[1] !== state.offset[1];
+        state.offset = point;
+        state.fit = false;
+      } else {
+        this.#startFillDrag(event, 'line', { x: point[0], y: point[1] });
+        state.start = point;
+        state.end = [...point];
+      }
+      this.#previewFill(layer);
+      return;
+    }
+    this.#startFillDrag(event, 'area', { x, y });
+    this.#paintFillArea([{ x, y }], this.#fillDrag!.erase);
+  }
+
+  #handleFillHandleDown(event: PointerEvent, kind: 'start' | 'end' | 'offset') {
+    const layer = this.#fillLayer;
+    const state = this.#fillState(layer);
+    const point = state ? this.#fillPoints(state)[kind] : undefined;
+    if (!state || !point || layer!.locked || event.button !== 0) { return; }
+    // preventDefault keeps text from selecting, but also keeps the point
+    // from taking focus, so focus it: arrow keys then move it.
+    event.preventDefault();
+    (event.currentTarget as HTMLElement).focus({ preventScroll: true });
+    this.#clearHover();
+    const [x, y] = point;
+    const rect = this.$canvas.getBoundingClientRect();
+    const totalSize = this.size + this.gridSize;
+    const grab: [number, number] = [
+      event.clientX - (rect.left + x * totalSize - this.gridSize / 2),
+      event.clientY - (rect.top + y * totalSize - this.gridSize / 2),
+    ];
+    this.#startFillDrag(event, kind, { x, y }, grab);
+  }
+
+  #startFillDrag(event: PointerEvent, kind: FillDrag['kind'], cell: Cell, grab: [number, number] = [0, 0]) {
+    const state = this.#fillState(this.#fillLayer)!;
+    const points = Object.fromEntries(Object.entries(this.#fillPoints(state))
+      .map(([name, point]) => [name, [point[0], point[1]] as GradientPoint]));
+    this.#fillDrag = {
+      kind,
+      pointerId: event.pointerId,
+      erase: event.ctrlKey || event.metaKey || (event.buttons & 32) !== 0,
+      cell,
+      grab,
+      moved: false,
+      before: {
+        area: cloneGrid(state.area),
+        points,
+        fit: state.fit,
+      },
+    };
+    document.addEventListener('pointermove', this.#handleFillMove);
+    document.addEventListener('pointerup', this.#handleFillUp);
+    document.addEventListener('pointercancel', this.#handleFillCancel);
+  }
+
+  /**
+   * The grid line crossing nearest a pointer, less the offset it was
+   * grabbed at. Crossings run 0..width and 0..height.
+   */
+  #fillPointAt(event: PointerEvent, grab: [number, number], clamp = true): GradientPoint {
+    const rect = this.$canvas.getBoundingClientRect();
+    const totalSize = this.size + this.gridSize;
+    const point: GradientPoint = [
+      Math.round((event.clientX - grab[0] - rect.left + this.gridSize / 2) / totalSize),
+      Math.round((event.clientY - grab[1] - rect.top + this.gridSize / 2) / totalSize),
+    ];
+    return clamp ? this.#clampFillPoint(point) : point;
+  }
+
+  #clampFillPoint([x, y]: GradientPoint): GradientPoint {
+    return [Math.max(0, Math.min(this.width, x)), Math.max(0, Math.min(this.height, y))];
+  }
+
+  #handleFillMove = (event: PointerEvent) => {
+    const drag = this.#fillDrag;
+    const layer = this.#fillLayer;
+    const state = this.#fillState(layer);
+    if (!drag || !layer || !state || event.pointerId !== drag.pointerId) { return; }
+    // Released without a pointerup reaching us (ex: outside the window).
+    if (event.buttons === 0) {
+      this.#finishFillDrag(false);
+      return;
+    }
+    let x: number;
+    let y: number;
+    if (drag.kind === 'area') {
+      const rect = this.$canvas.getBoundingClientRect();
+      const totalSize = this.size + this.gridSize;
+      x = Math.floor((event.clientX - rect.left) / totalSize);
+      y = Math.floor((event.clientY - rect.top) / totalSize);
+    } else if (isPatternState(state)) {
+      [x, y] = this.#fillPointAt(event, drag.grab);
+    } else {
+      // Shift locks the line to horizontal, 2:1, 45°, 1:2 or vertical, the
+      // angles pixel art draws cleanly.
+      const anchor = drag.kind === 'start' ? state.end : state.start;
+      const point = this.#fillPointAt(event, drag.grab, false);
+      [x, y] = event.shiftKey
+        ? snapAngle(anchor, point, this.width, this.height)
+        : this.#clampFillPoint(point);
+    }
+    if (x === drag.cell.x && y === drag.cell.y) { return; }
+    const from = drag.cell;
+    drag.cell = { x, y };
+    drag.moved = true;
+    if (drag.kind === 'area') {
+      this.#paintFillArea(strokeCells(from.x, from.y, x, y), drag.erase);
+      return;
+    }
+    if (isPatternState(state)) {
+      state.offset = [x, y];
+    } else if (drag.kind === 'start') {
+      state.start = [x, y];
+    } else {
+      state.end = [x, y];
+    }
+    state.fit = false;
+    this.#previewFill(layer);
+  };
+
+  #handleFillUp = (event: PointerEvent) => {
+    if (event.pointerId !== this.#fillDrag?.pointerId) { return; }
+    this.#finishFillDrag(false);
+  };
+
+  #handleFillCancel = (event: PointerEvent) => {
+    if (event.pointerId !== this.#fillDrag?.pointerId) { return; }
+    this.#finishFillDrag(true);
+  };
+
+  /**
+   * End a fill drag: draw the layer, or with `cancel` put back what the
+   * drag changed. A line or point that never moved changes nothing.
+   */
+  #finishFillDrag(cancel: boolean) {
+    const drag = this.#fillDrag;
+    if (!drag) { return; }
+    this.#fillDrag = null;
+    document.removeEventListener('pointermove', this.#handleFillMove);
+    document.removeEventListener('pointerup', this.#handleFillUp);
+    document.removeEventListener('pointercancel', this.#handleFillCancel);
+    const layer = this.#fillLayer;
+    const state = this.#fillState(layer);
+    const hidden = this.#fillHidden;
+    this.#fillHidden = null;
+    this.#clearShapePreview();
+    if (!layer || !state) { return; }
+    const index = this.#layers.indexOf(layer);
+    const unchanged = drag.kind !== 'area' && !drag.moved;
+    if (cancel || unchanged) {
+      if (cancel) {
+        state.area = drag.before.area;
+      }
+      Object.assign(state, drag.before.points);
+      state.fit = drag.before.fit;
+    }
+    this.#renderFill(index);
+    if (hidden) {
+      this.#drawArea(state.area);
+    }
+    this.#renderFillEdit();
+    if (!cancel && !unchanged) {
+      this.#dispatchFillChange(index);
+    }
+  }
+
+  /**
+   * Arrow keys move a focused point a cell, Shift ten.
+   */
+  #handleFillHandleKey(event: KeyboardEvent, kind: 'start' | 'end' | 'offset') {
+    const layer = this.#fillLayer;
+    const state = this.#fillState(layer);
+    const current = state ? this.#fillPoints(state)[kind] : undefined;
+    const steps: Record<string, [number, number]> = {
+      ArrowLeft: [-1, 0],
+      ArrowRight: [1, 0],
+      ArrowUp: [0, -1],
+      ArrowDown: [0, 1],
+    };
+    const step = steps[event.key];
+    if (!state || !current || !step || layer!.locked) { return; }
+    event.preventDefault();
+    event.stopPropagation();
+    const distance = event.shiftKey ? 10 : 1;
+    const [x, y] = current;
+    const point = this.#clampFillPoint([x + step[0] * distance, y + step[1] * distance]);
+    if (point[0] === x && point[1] === y) { return; }
+    Object.assign(state, { [kind]: point });
+    state.fit = false;
+    const index = this.#layers.indexOf(layer!);
+    this.#renderFill(index);
+    this.#renderFillEdit();
+    this.#dispatchFillChange(index);
+  }
+
+  /**
+   * Report a change made on the canvas: `gradientchange` or
+   * `patternchange`.
+   */
+  #dispatchFillChange(index: number) {
+    if (this.#layers[index]?.pattern) {
+      this.dispatchEvent(new CustomEvent('patternchange', {
+        detail: { index, pattern: this.getLayerPattern(index) },
+      }));
+      return;
+    }
+    this.dispatchEvent(new CustomEvent('gradientchange', {
+      detail: { index, gradient: this.getLayerGradient(index) },
+    }));
+  }
+
+  // Vector layers
+
+  /**
+   * A vector layer's settings, null for other layers. Its pixels (see
+   * getData()) are drawn from them, see renderVector().
+   */
+  getLayerVector(index: number): Vector | null {
+    const vector = this.#layers[index]?.vector;
+    return vector ? cloneVector(vector) : null;
+  }
+
+  /**
+   * Change a vector layer's settings and redraw its pixels, ex:
+   * `{ fill: 3 }`. Points are snapped: anchors to pixels, handles to
+   * quarter pixels.
+   * @param index Layer index
+   * @param vector Settings to change
+   */
+  setLayerVector(index: number, vector: Partial<Vector>) {
+    const layer = this.#layers[index];
+    if (!layer?.vector) { return; }
+    layer.vector = normalizeVector({ ...layer.vector, ...vector });
+    const shape = layer.vector.shape;
+    if (this.#vectorLayer === layer && (shape.type !== 'path' || (this.#vectorNode ?? 0) >= shape.nodes.length)) {
+      this.#vectorNode = null;
+    }
+    this.#renderVector(index);
+    this.#renderVectorEdit();
+  }
+
+  /**
+   * Edit a vector layer on the canvas: drag its anchors, curve handles or
+   * corners, drag inside it to move it (with the cursor tool), arrow keys
+   * nudge it or the picked anchor. Also makes it the active layer. null
+   * stops editing.
+   */
+  editVector(index: number | null) {
+    const layer = index === null ? null : this.#layers[index] ?? null;
+    if (layer && !layer.vector) { return; }
+    this.#editVectorLayer(layer);
+  }
+
+  /**
+   * Index of the vector layer being edited, null when none is.
+   */
+  getVectorEditing() {
+    const index = this.#vectorLayer ? this.#layers.indexOf(this.#vectorLayer) : -1;
+    return index === -1 ? null : index;
+  }
+
+  /**
+   * Anchor picked in the edited path (arrow keys and Delete act on it),
+   * null for none.
+   */
+  getVectorNode() {
+    return this.#vectorNode;
+  }
+
+  /**
+   * Finish the path being drawn with the pen, as Enter does. Open unless
+   * it was closed on its first anchor.
+   */
+  finishVectorPath() {
+    this.#finishVectorDraft();
+  }
+
+  #vectorToolOf(mode: InputMode): VectorTool | null {
+    switch (mode) {
+      case InputMode.VectorPen: return 'pen';
+      case InputMode.VectorLine: return 'line';
+      case InputMode.VectorRectangle: return 'rectangle';
+      case InputMode.VectorEllipse: return 'ellipse';
+      default: return null;
+    }
+  }
+
+  #editVectorLayer(layer: Layer | null) {
+    if (this.#vectorDrag) {
+      this.#finishVectorDrag(true);
+    }
+    if (layer !== this.#vectorLayer) {
+      this.#vectorNode = null;
+    }
+    this.#vectorLayer = layer;
+    const index = layer ? this.#layers.indexOf(layer) : -1;
+    if (index !== -1) {
+      this.#layer = [index];
+    }
+    this.#renderVectorEdit();
+  }
+
+  /**
+   * Whether the edited vector layer can change: visible and unlocked.
+   */
+  #canEditVector() {
+    const layer = this.#vectorLayer;
+    return !!layer?.vector && this.#layers.includes(layer) && !layer.locked && layer.visible !== false;
+  }
+
+  /**
+   * Draw a vector layer's pixels from its settings, only cells that change.
+   */
+  #renderVector(index: number) {
+    const vector = this.#layers[index]?.vector;
+    const data = this.#data[index];
+    if (!vector || !data) { return; }
+    const grid = renderVector(vector, this.width, this.height);
+    for (let y = 0; y < this.height; y++) {
+      for (let x = 0; x < this.width; x++) {
+        if (data[y][x] !== grid[y][x]) {
+          this.#setPixel(x, y, grid[y][x], [index]);
+        }
+      }
+    }
+  }
+
+  /**
+   * A pointer's position in pixels, whole numbers on pixel centers, less
+   * how far `vector`'s outline is drawn from its points (see
+   * vectorNudge()), by default the vector the pointer acts on.
+   */
+  #vectorPointAt(event: PointerEvent, vector: Vector | null = this.#pointerVector()): VectorPoint {
+    const rect = this.$canvas.getBoundingClientRect();
+    const totalSize = this.size + this.gridSize;
+    const nudge = vector ? vectorNudge(vector) : 0;
+    return [
+      (event.clientX - rect.left - this.size / 2) / totalSize - nudge,
+      (event.clientY - rect.top - this.size / 2) / totalSize - nudge,
+    ];
+  }
+
+  /**
+   * The vector the pointer acts on: the one the pen draws on from, none
+   * for a new shape being drawn, else the edited one.
+   */
+  #pointerVector(): Vector | null {
+    const draft = this.#vectorDraft;
+    if (draft) { return draft.target?.vector ?? null; }
+    return this.#vectorLayer?.vector ?? null;
+  }
+
+  /**
+   * Nearest pixel on the canvas, for anchors and corners.
+   */
+  #clampAnchor([x, y]: VectorPoint): VectorPoint {
+    return [
+      Math.max(0, Math.min(this.width - 1, snapAnchor(x))),
+      Math.max(0, Math.min(this.height - 1, snapAnchor(y))),
+    ];
+  }
+
+  /**
+   * Nearest quarter pixel, at most half a pixel past the edge pixels, for
+   * curve handles.
+   */
+  #clampHandle([x, y]: VectorPoint): VectorPoint {
+    return [
+      Math.max(-0.5, Math.min(this.width - 0.5, snapHandle(x))),
+      Math.max(-0.5, Math.min(this.height - 0.5, snapHandle(y))),
+    ];
+  }
+
+  /**
+   * Whether a point is on the edited vector layer: inside its bounds, or
+   * a little past them.
+   */
+  #isOnVector(point: VectorPoint, layer = this.#vectorLayer) {
+    const bounds = layer?.vector ? vectorBounds(layer.vector) : null;
+    if (!bounds) { return false; }
+    const slack = Math.max(0.5, 4 / (this.size + this.gridSize));
+    return point[0] >= bounds.minX - slack && point[0] <= bounds.maxX + slack
+      && point[1] >= bounds.minY - slack && point[1] <= bounds.maxY + slack;
+  }
+
+  /**
+   * A press on the canvas for the vector tools, and for the cursor tool
+   * on a vector layer. True when handled.
+   */
+  #handleVectorDown(event: PointerEvent) {
+    const tool = this.#vectorToolOf(this.#inputMode);
+    const point = this.#vectorPointAt(event);
+    if (tool === 'pen') {
+      this.#handlePenDown(event, point);
+      return true;
+    }
+    if (tool) {
+      event.preventDefault();
+      this.$wrapper.focus({ preventScroll: true });
+      // A new shape, its points where they are drawn.
+      const anchor = this.#clampAnchor(this.#vectorPointAt(event, null));
+      this.#vectorDraft = {
+        tool,
+        target: null,
+        shape: tool === 'line'
+          ? { type: 'path', nodes: [{ point: anchor }, { point: [...anchor] }], closed: false }
+          : { type: tool, from: anchor, to: [...anchor] },
+      };
+      this.#startVectorDrag(event, 'draw', point, -1, this.#vectorDraft.shape);
+      this.#previewVectorDraft();
+      return true;
+    }
+    if (this.#inputMode !== InputMode.Cursor) { return false; }
+    // Pressed on a vector layer that isn't edited: pick it (the host then
+    // edits it), and the same press can drag it.
+    if (!this.#isOnVector(point)) {
+      const [x, y] = this.#getCell(event);
+      const index = this.getLayerAt(x, y);
+      const layer = index === null ? null : this.#layers[index];
+      if (!layer?.vector || layer === this.#vectorLayer) { return false; }
+      this.dispatchEvent(new CustomEvent('selectlayer', {
+        detail: { color: this.getColorAt(x, y), index },
+      }));
+      if (this.#vectorLayer !== layer) { return true; }
+    }
+    if (!this.#canEditVector()) { return !!this.#vectorLayer && this.#isOnVector(point); }
+    event.preventDefault();
+    this.$wrapper.focus({ preventScroll: true });
+    this.#vectorNode = null;
+    this.#startVectorDrag(event, 'move', point, -1, this.#vectorLayer!.vector!.shape);
+    this.#renderVectorEdit();
+    return true;
+  }
+
+  /**
+   * The pen: each click adds an anchor, dragging pulls out its curve
+   * handles (Alt moves only the one ahead). Clicking the first anchor
+   * closes the path, Enter or Escape leaves it open. Without a path being
+   * drawn, clicking the edited path's outline adds an anchor there.
+   */
+  #handlePenDown(event: PointerEvent, point: VectorPoint) {
+    event.preventDefault();
+    this.$wrapper.focus({ preventScroll: true });
+    const draft = this.#vectorDraft;
+    if (draft?.tool === 'pen' && draft.shape.type === 'path') {
+      const { nodes } = draft.shape;
+      const last = nodes[nodes.length - 1];
+      let anchor = this.#clampAnchor(point);
+      if (event.shiftKey && last) {
+        anchor = this.#clampAnchor(snapVectorAngle(last.point, point));
+      }
+      if (nodes.length >= 2 && anchor[0] === nodes[0].point[0] && anchor[1] === nodes[0].point[1]) {
+        draft.shape.closed = true;
+        this.#startVectorDrag(event, 'penClose', point, 0, draft.shape);
+        this.#previewVectorDraft();
+        return;
+      }
+      if (!last || anchor[0] !== last.point[0] || anchor[1] !== last.point[1]) {
+        nodes.push({ point: anchor });
+      }
+      this.#startVectorDrag(event, 'penNode', point, nodes.length - 1, draft.shape);
+      this.#previewVectorDraft();
+      return;
+    }
+    const layer = this.#vectorLayer;
+    const shape = layer?.vector?.shape;
+    if (shape?.type === 'path' && shape.nodes.length >= 2 && this.#canEditVector()) {
+      const nearest = nearestOnPath(shape, point);
+      const reach = Math.max(0.5, 6 / (this.size + this.gridSize));
+      if (nearest && nearest.distance <= reach && nearest.t > 0 && nearest.t < 1) {
+        const inserted = insertNode(shape, nearest.segment, nearest.t);
+        if (inserted.index !== -1) {
+          layer!.vector!.shape = inserted.shape;
+          this.#vectorNode = inserted.index;
+          const index = this.#layers.indexOf(layer!);
+          this.#renderVector(index);
+          this.#renderVectorEdit();
+          this.#dispatchVectorChange(index);
+        }
+        return;
+      }
+    }
+    const anchor = this.#clampAnchor(this.#vectorPointAt(event, null));
+    this.#vectorDraft = {
+      tool: 'pen',
+      target: null,
+      shape: { type: 'path', nodes: [{ point: anchor }], closed: false },
+    };
+    this.#startVectorDrag(event, 'penNode', point, 0, this.#vectorDraft.shape);
+    this.#previewVectorDraft();
+  }
+
+  /**
+   * A press on the edited vector's anchors, curve handles or corners.
+   */
+  #handleVectorHandleDown = (event: PointerEvent) => {
+    const target = (event.target as Element).closest?.('[data-kind]') as SVGElement | null;
+    const layer = this.#vectorLayer;
+    const shape = layer?.vector?.shape;
+    if (!target || !shape || event.button !== 0) { return; }
+    event.preventDefault();
+    event.stopPropagation();
+    this.$wrapper.focus({ preventScroll: true });
+    if (!this.#canEditVector()) { return; }
+    const kind = target.dataset.kind as 'anchor' | 'in' | 'out' | 'box';
+    const index = Number(target.dataset.index);
+    const point = this.#vectorPointAt(event);
+    if (kind === 'anchor' && shape.type === 'path') {
+      // The pen on an open path's end: draw on from it.
+      const end = index === 0 || index === shape.nodes.length - 1;
+      if (this.#inputMode === InputMode.VectorPen && !this.#vectorDraft && !shape.closed && end && !event.altKey) {
+        this.#vectorDraft = {
+          tool: 'pen',
+          target: layer,
+          shape: index === 0 ? reversePath(shape) : cloneShape(shape),
+        };
+        this.#vectorNode = null;
+        this.#previewVectorDraft();
+        return;
+      }
+      // Alt+click: a corner becomes smooth, a smooth anchor a corner.
+      if (event.altKey) {
+        layer!.vector!.shape = toggleSmooth(shape, index);
+        this.#vectorNode = index;
+        const layerIndex = this.#layers.indexOf(layer!);
+        this.#renderVector(layerIndex);
+        this.#renderVectorEdit();
+        this.#dispatchVectorChange(layerIndex);
+        return;
+      }
+      this.#vectorNode = index;
+    }
+    this.#startVectorDrag(event, kind, point, index, shape);
+    this.#renderVectorEdit();
+  };
+
+  #startVectorDrag(event: PointerEvent, kind: VectorDrag['kind'], start: VectorPoint, index: number, shape: VectorShape) {
+    this.#clearHover();
+    this.#vectorDrag = {
+      kind,
+      pointerId: event.pointerId,
+      start,
+      index,
+      before: cloneShape(shape),
+      moved: false,
+    };
+    document.addEventListener('pointermove', this.#handleVectorMove);
+    document.addEventListener('pointerup', this.#handleVectorUp);
+    document.addEventListener('pointercancel', this.#handleVectorCancel);
+  }
+
+  #handleVectorMove = (event: PointerEvent) => {
+    const drag = this.#vectorDrag;
+    if (!drag || event.pointerId !== drag.pointerId) { return; }
+    // Released without a pointerup reaching us (ex: outside the window).
+    if (event.buttons === 0) {
+      this.#finishVectorDrag(false);
+      return;
+    }
+    const point = this.#vectorPointAt(event);
+    const shape = this.#draggedShape(drag, point, event);
+    if (!shape) { return; }
+    const draft = this.#vectorDraft;
+    if (drag.kind === 'draw' || drag.kind === 'penNode' || drag.kind === 'penClose') {
+      if (!draft) { return; }
+      if (JSON.stringify(shape) === JSON.stringify(draft.shape)) { return; }
+      draft.shape = shape;
+      drag.moved = true;
+      this.#previewVectorDraft();
+      return;
+    }
+    const layer = this.#vectorLayer;
+    if (!layer?.vector) { return; }
+    if (JSON.stringify(shape) === JSON.stringify(layer.vector.shape)) { return; }
+    layer.vector.shape = shape;
+    drag.moved = true;
+    this.#renderVector(this.#layers.indexOf(layer));
+    this.#renderVectorEdit();
+  };
+
+  /**
+   * The shape as a drag leaves it with the pointer at `point`: Shift locks
+   * lines and handles to the angles pixel art draws cleanly, rectangles
+   * and ellipses to squares and circles; Alt draws or resizes them from
+   * the center.
+   */
+  #draggedShape(drag: VectorDrag, point: VectorPoint, event: PointerEvent): VectorShape | null {
+    const before = drag.before;
+    switch (drag.kind) {
+      case 'draw': {
+        if (before.type === 'path') {
+          const from = before.nodes[0].point;
+          const to = this.#clampAnchor(event.shiftKey ? snapVectorAngle(from, point) : point);
+          return { type: 'path', nodes: [{ point: [...from] }, { point: to }], closed: false };
+        }
+        if (before.type !== 'rectangle' && before.type !== 'ellipse') { return null; }
+        const origin = before.from;
+        let [x, y] = this.#clampAnchor(point);
+        if (event.shiftKey) {
+          const size = Math.max(Math.abs(x - origin[0]), Math.abs(y - origin[1]));
+          x = origin[0] + (x < origin[0] ? -size : size);
+          y = origin[1] + (y < origin[1] ? -size : size);
+        }
+        const from: VectorPoint = event.altKey ? [2 * origin[0] - x, 2 * origin[1] - y] : [...origin];
+        return {
+          type: before.type,
+          from: this.#clampAnchor(from),
+          to: this.#clampAnchor([x, y]),
+        };
+      }
+      case 'move': {
+        let dx = Math.round(point[0] - drag.start[0]);
+        let dy = Math.round(point[1] - drag.start[1]);
+        if (event.shiftKey) {
+          if (Math.abs(dx) >= Math.abs(dy)) { dy = 0; } else { dx = 0; }
+        }
+        [dx, dy] = clampShapeMove(before, dx, dy, this.width, this.height);
+        return translateShape(before, dx, dy);
+      }
+      case 'anchor': {
+        if (before.type !== 'path') { return null; }
+        const { nodes } = before;
+        const node = nodes[drag.index];
+        if (!node) { return null; }
+        // Shift: locked from the anchor before it (or after, for the first).
+        const neighbor = nodes[drag.index - 1] ?? (before.closed ? nodes[nodes.length - 1] : nodes[drag.index + 1]);
+        const offset: VectorPoint = [point[0] - drag.start[0] + node.point[0], point[1] - drag.start[1] + node.point[1]];
+        const target = event.shiftKey && neighbor && neighbor !== node
+          ? snapVectorAngle(neighbor.point, offset)
+          : offset;
+        return moveNode(before, drag.index, this.#clampAnchor(target));
+      }
+      case 'in':
+      case 'out': {
+        if (before.type !== 'path') { return null; }
+        const node = before.nodes[drag.index];
+        if (!node) { return null; }
+        const handle = this.#clampHandle(event.shiftKey ? snapVectorAngle(node.point, point) : point);
+        return moveHandle(before, drag.index, drag.kind, handle, event.altKey);
+      }
+      case 'box': {
+        if (before.type === 'path') { return null; }
+        // Handles 0 to 7 clockwise from the top left corner.
+        const [sideX, sideY] = BOX_HANDLES[drag.index];
+        let minX = Math.min(before.from[0], before.to[0]);
+        let maxX = Math.max(before.from[0], before.to[0]);
+        let minY = Math.min(before.from[1], before.to[1]);
+        let maxY = Math.max(before.from[1], before.to[1]);
+        const centerX = (minX + maxX) / 2;
+        const centerY = (minY + maxY) / 2;
+        let [x, y] = this.#clampAnchor(point);
+        // Shift on a corner keeps the shape's proportions.
+        if (event.shiftKey && sideX !== 0 && sideY !== 0) {
+          const width = Math.max(1, maxX - minX);
+          const height = Math.max(1, maxY - minY);
+          const fixedX = sideX < 0 ? maxX : minX;
+          const fixedY = sideY < 0 ? maxY : minY;
+          const scale = Math.max(Math.abs(x - fixedX) / width, Math.abs(y - fixedY) / height);
+          x = fixedX + Math.sign(x - fixedX || sideX) * Math.round(width * scale);
+          y = fixedY + Math.sign(y - fixedY || sideY) * Math.round(height * scale);
+        }
+        if (sideX < 0) { minX = x; }
+        if (sideX > 0) { maxX = x; }
+        if (sideY < 0) { minY = y; }
+        if (sideY > 0) { maxY = y; }
+        // Alt mirrors the opposite side through the center.
+        if (event.altKey) {
+          if (sideX < 0) { maxX = 2 * centerX - x; }
+          if (sideX > 0) { minX = 2 * centerX - x; }
+          if (sideY < 0) { maxY = 2 * centerY - y; }
+          if (sideY > 0) { minY = 2 * centerY - y; }
+        }
+        return {
+          type: before.type,
+          from: this.#clampAnchor([Math.min(minX, maxX), Math.min(minY, maxY)]),
+          to: this.#clampAnchor([Math.max(minX, maxX), Math.max(minY, maxY)]),
+        };
+      }
+      case 'penNode':
+      case 'penClose': {
+        if (before.type !== 'path') { return null; }
+        const shape = cloneShape(before) as VectorPath;
+        const node = shape.nodes[drag.index];
+        if (!node) { return null; }
+        // Within a pixel of the anchor: still a corner.
+        const pulled = Math.hypot(point[0] - node.point[0], point[1] - node.point[1]) >= 0.5;
+        if (!pulled && !drag.moved) { return shape; }
+        const out = this.#clampHandle(event.shiftKey ? snapVectorAngle(node.point, point) : point);
+        const mirrored = this.#clampHandle([2 * node.point[0] - out[0], 2 * node.point[1] - out[1]]);
+        node.out = out;
+        if (!event.altKey) {
+          node.in = mirrored;
+        }
+        node.smooth = !event.altKey;
+        return normalizeShape(shape);
+      }
+    }
+    return null;
+  }
+
+  #handleVectorUp = (event: PointerEvent) => {
+    if (event.pointerId !== this.#vectorDrag?.pointerId) { return; }
+    this.#finishVectorDrag(false);
+  };
+
+  #handleVectorCancel = (event: PointerEvent) => {
+    if (event.pointerId !== this.#vectorDrag?.pointerId) { return; }
+    this.#finishVectorDrag(true);
+  };
+
+  /**
+   * End a vector drag: a new rectangle, ellipse or line is added, a moved
+   * point is kept. With `cancel` what the drag changed is put back.
+   */
+  #finishVectorDrag(cancel: boolean) {
+    const drag = this.#vectorDrag;
+    if (!drag) { return; }
+    this.#vectorDrag = null;
+    document.removeEventListener('pointermove', this.#handleVectorMove);
+    document.removeEventListener('pointerup', this.#handleVectorUp);
+    document.removeEventListener('pointercancel', this.#handleVectorCancel);
+    const draft = this.#vectorDraft;
+    if (drag.kind === 'draw') {
+      if (cancel || !drag.moved || !draft) {
+        this.#vectorDraft = null;
+        this.#clearShapePreview();
+        this.#renderVectorEdit();
+        return;
+      }
+      this.#finishVectorDraft();
+      return;
+    }
+    if (drag.kind === 'penNode' || drag.kind === 'penClose') {
+      if (!draft) { return; }
+      if (cancel) {
+        draft.shape = drag.before;
+      }
+      if (drag.kind === 'penClose' && !cancel) {
+        this.#finishVectorDraft();
+        return;
+      }
+      if (cancel && drag.kind === 'penClose' && draft.shape.type === 'path') {
+        draft.shape.closed = false;
+      }
+      this.#previewVectorDraft();
+      return;
+    }
+    const layer = this.#vectorLayer;
+    if (!layer?.vector) { return; }
+    const index = this.#layers.indexOf(layer);
+    if (cancel) {
+      layer.vector.shape = drag.before;
+      this.#renderVector(index);
+    }
+    this.#renderVectorEdit();
+    if (!cancel && drag.moved) {
+      this.#dispatchVectorChange(index);
+    }
+  }
+
+  /**
+   * Add what the vector tools drew: `vectoradd` lets the host add the
+   * layer (it should then call editVector()), else the editor adds it on
+   * top. A path drawn on from an existing one changes that layer instead.
+   */
+  #finishVectorDraft() {
+    const draft = this.#vectorDraft;
+    if (!draft) { return; }
+    if (this.#vectorDrag) {
+      this.#finishVectorDrag(true);
+    }
+    this.#vectorDraft = null;
+    this.#vectorHover = null;
+    this.#clearShapePreview();
+    const shape = normalizeShape(draft.shape);
+    const usable = shape.type !== 'path' || shape.nodes.length >= 2;
+    if (!usable) {
+      this.#renderVectorEdit();
+      return;
+    }
+    const target = draft.target;
+    if (target) {
+      const index = this.#layers.indexOf(target);
+      if (index !== -1 && target.vector) {
+        target.vector.shape = shape;
+        this.#renderVector(index);
+        this.#dispatchVectorChange(index);
+      }
+      this.#renderVectorEdit();
+      return;
+    }
+    const names: Record<VectorTool, string> = { pen: 'Path', line: 'Line', rectangle: 'Rectangle', ellipse: 'Ellipse' };
+    const vector: Vector = { shape, stroke: this.#color, fill: 0 };
+    const add = new CustomEvent('vectoradd', {
+      cancelable: true,
+      detail: { vector: cloneVector(vector), name: names[draft.tool], tool: draft.tool },
+    });
+    this.dispatchEvent(add);
+    if (!add.defaultPrevented) {
+      this.addLayer({ name: names[draft.tool], type: 'vector', vector });
+      this.#editVectorLayer(this.#layers[this.#layers.length - 1]);
+    }
+    this.#renderVectorEdit();
+  }
+
+  /**
+   * Show what the vector tool is drawing as the preview dots.
+   */
+  #previewVectorDraft() {
+    const draft = this.#vectorDraft;
+    if (!draft) { return; }
+    // Drawing on from a path: as wide as it.
+    const target = draft.target?.vector;
+    const grid = renderVector({
+      shape: draft.shape,
+      stroke: this.#color,
+      fill: 0,
+      weight: target?.weight,
+      align: target?.align,
+    }, this.width, this.height);
+    this.#previewGrid(grid);
+    this.#renderVectorEdit();
+  }
+
+  /**
+   * Arrow keys nudge the picked anchor or the whole shape a pixel, Shift
+   * ten. Delete removes the picked anchor, else asks the host to remove
+   * the layer (`vectordelete`). Enter finishes a path being drawn, Escape
+   * too, then unpicks the anchor, then stops editing. Backspace while
+   * drawing removes the last anchor. True when handled.
+   */
+  #handleVectorKey(event: KeyboardEvent) {
+    const draft = this.#vectorDraft;
+    const layer = this.#vectorLayer && this.#layers.includes(this.#vectorLayer) ? this.#vectorLayer : null;
+    const vector = layer?.vector;
+    if (!draft && !vector) { return false; }
+    const steps: Record<string, VectorPoint> = {
+      ArrowLeft: [-1, 0],
+      ArrowRight: [1, 0],
+      ArrowUp: [0, -1],
+      ArrowDown: [0, 1],
+    };
+    switch (event.key) {
+      case 'Escape':
+        event.preventDefault();
+        if (this.#vectorDrag) {
+          this.#finishVectorDrag(true);
+          return true;
+        }
+        if (draft) {
+          this.#finishVectorDraft();
+          return true;
+        }
+        if (this.#vectorNode !== null) {
+          this.#vectorNode = null;
+          this.#renderVectorEdit();
+          return true;
+        }
+        this.#editVectorLayer(null);
+        this.dispatchEvent(new CustomEvent('vectoredit', { detail: { index: null } }));
+        return true;
+      case 'Enter':
+        if (!draft) { return false; }
+        event.preventDefault();
+        this.#finishVectorDraft();
+        return true;
+      case 'Backspace':
+      case 'Delete': {
+        event.preventDefault();
+        if (draft) {
+          if (this.#vectorDrag || draft.shape.type !== 'path') { return true; }
+          draft.shape.nodes.pop();
+          draft.shape.closed = false;
+          if (draft.shape.nodes.length === 0 || (draft.target && draft.shape.nodes.length < 2)) {
+            this.#vectorDraft = null;
+            this.#clearShapePreview();
+            this.#renderVectorEdit();
+          } else {
+            this.#previewVectorDraft();
+          }
+          return true;
+        }
+        if (!this.#canEditVector()) { return true; }
+        const index = this.#layers.indexOf(layer!);
+        const shape = vector!.shape;
+        const node = this.#vectorNode;
+        if (shape.type === 'path' && node !== null && shape.nodes.length > 2) {
+          vector!.shape = removeNode(shape, node);
+          this.#vectorNode = null;
+          this.#renderVector(index);
+          this.#renderVectorEdit();
+          this.#dispatchVectorChange(index);
+          return true;
+        }
+        this.dispatchEvent(new CustomEvent('vectordelete', { detail: { index } }));
+        return true;
+      }
+    }
+    const step = steps[event.key];
+    if (!step || draft || this.#vectorDrag) { return false; }
+    event.preventDefault();
+    if (!this.#canEditVector()) { return true; }
+    const distance = event.shiftKey ? 10 : 1;
+    const index = this.#layers.indexOf(layer!);
+    const shape = vector!.shape;
+    const node = this.#vectorNode;
+    let next: VectorShape;
+    if (shape.type === 'path' && node !== null && shape.nodes[node]) {
+      const [x, y] = shape.nodes[node].point;
+      next = moveNode(shape, node, this.#clampAnchor([x + step[0] * distance, y + step[1] * distance]));
+    } else {
+      const [dx, dy] = clampShapeMove(shape, step[0] * distance, step[1] * distance, this.width, this.height);
+      next = translateShape(shape, dx, dy);
+    }
+    if (JSON.stringify(next) === JSON.stringify(shape)) { return true; }
+    vector!.shape = next;
+    this.#renderVector(index);
+    this.#renderVectorEdit();
+    this.#dispatchVectorChange(index);
+    return true;
+  }
+
+  /**
+   * Report a change made on the canvas: `vectorchange`.
+   */
+  #dispatchVectorChange(index: number) {
+    this.dispatchEvent(new CustomEvent('vectorchange', {
+      detail: { index, vector: this.getLayerVector(index) },
+    }));
+  }
+
+  /**
+   * Show the edited vector layer: its true outline, its anchors (the
+   * picked one's curve handles and those beside it) or its corners, and
+   * what the vector tools are drawing.
+   */
+  #renderVectorEdit() {
+    const layer = this.#vectorLayer && this.#layers.includes(this.#vectorLayer) ? this.#vectorLayer : null;
+    const vector = layer?.vector;
+    const draft = this.#vectorDraft;
+    const shown = !!(vector || draft);
+    this.$vector.classList.toggle('hide', !shown);
+    this.$wrapper.classList.toggle('vector-editing', !!vector);
+    if (!shown) {
+      this.$vector.replaceChildren();
+      return;
+    }
+    const totalSize = this.size + this.gridSize;
+    this.$vector.setAttribute('viewBox', `0 0 ${this.width * totalSize} ${this.height * totalSize}`);
+    // Points are drawn moved like their vector's outline, see vectorNudge().
+    let nudge = 0;
+    const place = ([x, y]: VectorPoint): VectorPoint => [
+      (x + nudge) * totalSize + this.size / 2,
+      (y + nudge) * totalSize + this.size / 2,
+    ];
+    const number = (value: number) => +value.toFixed(2);
+    const parts: string[] = [];
+    const outline = (shape: VectorShape, className: string) => {
+      const data = shapePathData(shape, place);
+      if (!data) { return; }
+      parts.push(`<path class="halo" d="${data}"/>`, `<path class="${className}" d="${data}"/>`);
+    };
+    const line = (from: VectorPoint, to: VectorPoint) => {
+      const [x1, y1] = place(from);
+      const [x2, y2] = place(to);
+      parts.push(`<line class="handle-line" x1="${number(x1)}" y1="${number(y1)}" x2="${number(x2)}" y2="${number(y2)}"/>`);
+    };
+    const square = (point: VectorPoint, attributes: string, className: string) => {
+      const [x, y] = place(point);
+      parts.push(`<rect class="${className}" ${attributes} x="${number(x - 4)}" y="${number(y - 4)}" width="8" height="8"/>`);
+    };
+    const circle = (point: VectorPoint, attributes: string) => {
+      const [x, y] = place(point);
+      parts.push(`<circle class="curve-handle" ${attributes} cx="${number(x)}" cy="${number(y)}" r="4"/>`);
+    };
+    const editing = vector && !(draft && draft.target === layer);
+    if (editing) {
+      const shape = vector.shape;
+      nudge = vectorNudge(vector);
+      outline(shape, 'outline');
+      if (shape.type === 'path') {
+        const picked = this.#vectorNode;
+        const count = shape.nodes.length;
+        // Handles of the picked anchor and the ones beside it facing it.
+        const handles: [number, 'in' | 'out'][] = [];
+        if (picked !== null && shape.nodes[picked]) {
+          handles.push([picked, 'in'], [picked, 'out']);
+          const previous = picked > 0 ? picked - 1 : shape.closed ? count - 1 : -1;
+          const next = picked < count - 1 ? picked + 1 : shape.closed ? 0 : -1;
+          if (previous !== -1) { handles.push([previous, 'out']); }
+          if (next !== -1) { handles.push([next, 'in']); }
+        }
+        handles.forEach(([index, side]) => {
+          const node = shape.nodes[index];
+          const handle = node[side];
+          if (!handle) { return; }
+          line(node.point, handle);
+        });
+        handles.forEach(([index, side]) => {
+          const handle = shape.nodes[index][side];
+          if (handle) {
+            circle(handle, `data-kind="${side}" data-index="${index}"`);
+          }
+        });
+        shape.nodes.forEach((node, index) => {
+          square(node.point, `data-kind="anchor" data-index="${index}"`, index === picked ? 'anchor picked' : 'anchor');
+        });
+      } else {
+        const minX = Math.min(shape.from[0], shape.to[0]);
+        const maxX = Math.max(shape.from[0], shape.to[0]);
+        const minY = Math.min(shape.from[1], shape.to[1]);
+        const maxY = Math.max(shape.from[1], shape.to[1]);
+        if (shape.type === 'ellipse') {
+          outline({ type: 'rectangle', from: [minX, minY], to: [maxX, maxY] }, 'bounds');
+        }
+        BOX_HANDLES.forEach(([sideX, sideY], index) => {
+          const x = sideX < 0 ? minX : sideX > 0 ? maxX : (minX + maxX) / 2;
+          const y = sideY < 0 ? minY : sideY > 0 ? maxY : (minY + maxY) / 2;
+          // Side handles only where there is room between the corners.
+          if ((sideX === 0 && maxX - minX < 2) || (sideY === 0 && maxY - minY < 2)) { return; }
+          square([x, y], `data-kind="box" data-index="${index}" data-side="${sideX},${sideY}"`, 'corner');
+        });
+      }
+    }
+    if (draft) {
+      const shape = draft.shape;
+      nudge = draft.target?.vector ? vectorNudge(draft.target.vector) : 0;
+      outline(shape, 'outline draft');
+      if (shape.type === 'path') {
+        const last = shape.nodes[shape.nodes.length - 1];
+        // The pen's next segment, to the pointer.
+        const hover = this.#vectorHover;
+        if (draft.tool === 'pen' && last && hover && !this.#vectorDrag && !shape.closed) {
+          const preview: VectorPath = {
+            type: 'path',
+            closed: false,
+            nodes: [{ point: last.point, ...(last.out ? { out: last.out } : {}) }, { point: hover }],
+          };
+          parts.push(`<path class="outline draft rubber" d="${shapePathData(preview, place)}"/>`);
+        }
+        if (last?.out) { line(last.point, last.out); }
+        if (last?.in) { line(last.point, last.in); }
+        if (last?.out) { circle(last.out, ''); }
+        if (last?.in) { circle(last.in, ''); }
+        shape.nodes.forEach((node, index) => {
+          square(node.point, '', index === 0 && shape.nodes.length > 1 ? 'anchor first' : 'anchor');
+        });
+      }
+    }
+    this.$vector.innerHTML = parts.join('');
+  }
+
+  // Reference layers
+
+  /**
+   * A reference layer's settings, null for other layers. Its pixels (see
+   * getData()) are drawn from them.
+   */
+  getLayerReference(index: number): Reference | null {
+    const reference = this.#layers[index]?.reference;
+    if (!reference) { return null; }
+    return {
+      ...reference,
+      tile: reference.tile.map((row) => [...row]),
+      slices: { x: [...reference.slices.x], y: [...reference.slices.y] },
+    };
+  }
+
+  /**
+   * Change a reference layer's settings and redraw its pixels, ex: a new
+   * `tile` and `slices` when the canvas it shows changed, or its box. Its
+   * size is fitted to the tile: kept along axes without slices, at least
+   * the fixed parts along the others.
+   * @param index Layer index
+   * @param reference Settings to change, ex: `{ x: 2, y: 4 }`
+   */
+  setLayerReference(index: number, reference: Partial<Reference>) {
+    const layer = this.#layers[index];
+    if (!layer?.reference) { return; }
+    layer.reference = normalizeReference({ ...layer.reference, ...reference });
+    this.#renderReference(index);
+    this.#renderReferenceEdit();
+  }
+
+  /**
+   * Edit a reference layer on the canvas (with the cursor or reference
+   * tool): drag its box to move it, its sides and corners to resize it,
+   * arrow keys nudge it. Also makes it the active layer. null stops
+   * editing.
+   */
+  editReference(index: number | null) {
+    const layer = index === null ? null : this.#layers[index] ?? null;
+    if (layer && !layer.reference) { return; }
+    this.#editReferenceLayer(layer);
+  }
+
+  /**
+   * Index of the reference layer being edited, null when none is.
+   */
+  getReferenceEditing() {
+    const index = this.#referenceLayer ? this.#layers.indexOf(this.#referenceLayer) : -1;
+    return index === -1 ? null : index;
+  }
+
+  /**
+   * Cell under a point of the page, ex: where something was dropped. Not
+   * clamped: it can be off the canvas.
+   */
+  getCellAt(clientX: number, clientY: number): [number, number] {
+    const rect = this.$canvas.getBoundingClientRect();
+    const totalSize = this.size + this.gridSize;
+    return [
+      Math.floor((clientX - rect.left) / totalSize),
+      Math.floor((clientY - rect.top) / totalSize),
+    ];
+  }
+
+  #editReferenceLayer(layer: Layer | null) {
+    if (this.#referenceDrag) {
+      this.#finishReferenceDrag(true);
+    }
+    this.#referenceLayer = layer;
+    const index = layer ? this.#layers.indexOf(layer) : -1;
+    if (index !== -1) {
+      this.#layer = [index];
+    }
+    this.$wrapper.classList.toggle('reference-hover', false);
+    this.#renderReferenceEdit();
+  }
+
+  /**
+   * The edited reference layer, if it is still a layer.
+   */
+  #editedReference() {
+    const layer = this.#referenceLayer;
+    return layer?.reference && this.#layers.includes(layer) ? layer : null;
+  }
+
+  /**
+   * Whether the edited reference layer can change: visible and unlocked.
+   */
+  #canEditReference() {
+    const layer = this.#editedReference();
+    return !!layer && !layer.locked && layer.visible !== false;
+  }
+
+  /**
+   * Draw a reference layer's pixels from its settings, only cells that
+   * change.
+   */
+  #renderReference(index: number) {
+    const reference = this.#layers[index]?.reference;
+    const data = this.#data[index];
+    if (!reference || !data) { return; }
+    const grid = renderReference(reference, this.width, this.height);
+    for (let y = 0; y < this.height; y++) {
+      for (let x = 0; x < this.width; x++) {
+        if (data[y][x] !== grid[y][x]) {
+          this.#setPixel(x, y, grid[y][x], [index]);
+        }
+      }
+    }
+  }
+
+  /**
+   * Whether a cell is inside a reference layer's box, by default the
+   * edited one's.
+   */
+  #isOnReference(x: number, y: number, layer: Layer | null = this.#editedReference()) {
+    const reference = layer?.reference;
+    if (!reference) { return false; }
+    const box = fitReferenceBox(reference);
+    return x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height;
+  }
+
+  /**
+   * Topmost visible reference layer whose box has the cell, null for none.
+   */
+  #referenceAt(x: number, y: number) {
+    for (let i = this.#layers.length - 1; i >= 0; i--) {
+      if (this.#isLayerVisible(i) && this.#isOnReference(x, y, this.#layers[i])) {
+        return i;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * A pointer's position in cells, fractions included.
+   */
+  #referencePointAt(event: PointerEvent): [number, number] {
+    const rect = this.$canvas.getBoundingClientRect();
+    const totalSize = this.size + this.gridSize;
+    return [(event.clientX - rect.left) / totalSize, (event.clientY - rect.top) / totalSize];
+  }
+
+  /**
+   * A press on the canvas for the reference tool, and for the cursor tool
+   * on a reference layer. Picks the reference pressed (the host then edits
+   * it) and the same press drags it. The reference tool takes any press,
+   * one on no reference stops editing. True when handled.
+   */
+  #handleReferenceDown(event: PointerEvent) {
+    const mode = this.#inputMode;
+    if (mode !== InputMode.Cursor && mode !== InputMode.Reference) { return false; }
+    const [x, y] = this.#getCell(event, false);
+    const edited = this.#editedReference();
+    if (!edited || !this.#isOnReference(x, y, edited)) {
+      let index: number | null;
+      if (mode === InputMode.Reference) {
+        // Anywhere in a box, its transparent cells too.
+        index = this.#referenceAt(x, y);
+      } else {
+        index = this.getLayerAt(x, y);
+        if (index === null || !this.#layers[index]?.reference) { return false; }
+      }
+      event.preventDefault();
+      if (index === null) {
+        if (edited) {
+          this.#editReferenceLayer(null);
+          this.dispatchEvent(new CustomEvent('referenceedit', { detail: { index: null } }));
+        }
+        return true;
+      }
+      this.dispatchEvent(new CustomEvent('selectlayer', {
+        detail: { color: this.getColorAt(x, y), index },
+      }));
+      if (this.#editedReference() !== this.#layers[index]) { return true; }
+    }
+    event.preventDefault();
+    this.$wrapper.focus({ preventScroll: true });
+    if (!this.#canEditReference()) { return true; }
+    this.#startReferenceDrag(event, 'move', -1);
+    return true;
+  }
+
+  /**
+   * A press on the edited reference's sides or corners.
+   */
+  #handleReferenceHandleDown = (event: PointerEvent) => {
+    const target = (event.target as Element).closest?.('[data-handle]') as SVGElement | null;
+    if (!target || !this.#editedReference() || event.button !== 0) { return; }
+    event.preventDefault();
+    event.stopPropagation();
+    this.$wrapper.focus({ preventScroll: true });
+    if (!this.#canEditReference()) { return; }
+    this.#startReferenceDrag(event, 'box', Number(target.dataset.handle));
+  };
+
+  #startReferenceDrag(event: PointerEvent, kind: ReferenceDrag['kind'], index: number) {
+    const reference = this.#editedReference()?.reference;
+    if (!reference) { return; }
+    this.#clearHover();
+    const { x, y, width, height } = reference;
+    this.#referenceDrag = {
+      kind,
+      pointerId: event.pointerId,
+      start: this.#referencePointAt(event),
+      index,
+      before: { x, y, width, height },
+      moved: false,
+    };
+    document.addEventListener('pointermove', this.#handleReferenceMove);
+    document.addEventListener('pointerup', this.#handleReferenceUp);
+    document.addEventListener('pointercancel', this.#handleReferenceCancel);
+  }
+
+  #handleReferenceMove = (event: PointerEvent) => {
+    const drag = this.#referenceDrag;
+    if (!drag || event.pointerId !== drag.pointerId) { return; }
+    // Released without a pointerup reaching us (ex: outside the window).
+    if (event.buttons === 0) {
+      this.#finishReferenceDrag(false);
+      return;
+    }
+    const layer = this.#editedReference();
+    const reference = layer?.reference;
+    if (!reference) { return; }
+    const box = this.#draggedReferenceBox(drag, reference, this.#referencePointAt(event), event);
+    if (box.x === reference.x && box.y === reference.y
+      && box.width === reference.width && box.height === reference.height) { return; }
+    Object.assign(reference, box);
+    drag.moved = true;
+    this.#renderReference(this.#layers.indexOf(layer!));
+    this.#renderReferenceEdit();
+  };
+
+  /**
+   * The box as a drag leaves it with the pointer at `point`: moved by whole
+   * cells (Shift: only along the axis moved most), or a side or corner on
+   * the grid line nearest the pointer, no smaller than the fixed parts.
+   * Sides along an axis without slices don't move. At least one cell
+   * stays on the canvas.
+   */
+  #draggedReferenceBox(drag: ReferenceDrag, reference: Reference, point: [number, number], event: PointerEvent): ReferenceBox {
+    const before = drag.before;
+    if (drag.kind === 'move') {
+      let dx = Math.round(point[0] - drag.start[0]);
+      let dy = Math.round(point[1] - drag.start[1]);
+      if (event.shiftKey) {
+        if (Math.abs(dx) >= Math.abs(dy)) { dy = 0; } else { dx = 0; }
+      }
+      return clampReferenceBox({ ...before, x: before.x + dx, y: before.y + dy }, this.width, this.height);
+    }
+    const [sideX, sideY] = BOX_HANDLES[drag.index] ?? [0, 0];
+    const axes = referenceAxes(reference.tile, reference.slices);
+    let left = before.x;
+    let right = before.x + before.width;
+    let top = before.y;
+    let bottom = before.y + before.height;
+    const lineX = Math.round(point[0]);
+    const lineY = Math.round(point[1]);
+    if (sideX !== 0 && !axes.x.locked) {
+      if (sideX < 0) {
+        left = right - fitAxisSize(axes.x, right - lineX);
+      } else {
+        right = left + fitAxisSize(axes.x, lineX - left);
+      }
+    }
+    if (sideY !== 0 && !axes.y.locked) {
+      if (sideY < 0) {
+        top = bottom - fitAxisSize(axes.y, bottom - lineY);
+      } else {
+        bottom = top + fitAxisSize(axes.y, lineY - top);
+      }
+    }
+    return clampReferenceBox({ x: left, y: top, width: right - left, height: bottom - top }, this.width, this.height);
+  }
+
+  #handleReferenceUp = (event: PointerEvent) => {
+    if (event.pointerId !== this.#referenceDrag?.pointerId) { return; }
+    this.#finishReferenceDrag(false);
+  };
+
+  #handleReferenceCancel = (event: PointerEvent) => {
+    if (event.pointerId !== this.#referenceDrag?.pointerId) { return; }
+    this.#finishReferenceDrag(true);
+  };
+
+  /**
+   * End a reference drag, keeping the box (`referencechange`) or, with
+   * `cancel`, putting it back.
+   */
+  #finishReferenceDrag(cancel: boolean) {
+    const drag = this.#referenceDrag;
+    if (!drag) { return; }
+    this.#referenceDrag = null;
+    document.removeEventListener('pointermove', this.#handleReferenceMove);
+    document.removeEventListener('pointerup', this.#handleReferenceUp);
+    document.removeEventListener('pointercancel', this.#handleReferenceCancel);
+    const layer = this.#editedReference();
+    if (!layer?.reference) { return; }
+    const index = this.#layers.indexOf(layer);
+    if (cancel) {
+      Object.assign(layer.reference, drag.before);
+      this.#renderReference(index);
+    }
+    this.#renderReferenceEdit();
+    if (!cancel && drag.moved) {
+      this.#dispatchReferenceChange(index);
+    }
+  }
+
+  #dispatchReferenceChange(index: number) {
+    this.dispatchEvent(new CustomEvent('referencechange', {
+      detail: { index, reference: this.getLayerReference(index) },
+    }));
+  }
+
+  /**
+   * Arrow keys nudge the edited reference a cell, Shift ten. Delete asks
+   * the host to remove the layer (`referencedelete`). Escape puts back a
+   * drag, else stops editing (`referenceedit`). True when handled.
+   */
+  #handleReferenceKey(event: KeyboardEvent) {
+    const layer = this.#editedReference();
+    const reference = layer?.reference;
+    if (!reference) { return false; }
+    const index = this.#layers.indexOf(layer!);
+    const steps: Record<string, [number, number]> = {
+      ArrowLeft: [-1, 0],
+      ArrowRight: [1, 0],
+      ArrowUp: [0, -1],
+      ArrowDown: [0, 1],
+    };
+    switch (event.key) {
+      case 'Escape':
+        event.preventDefault();
+        if (this.#referenceDrag) {
+          this.#finishReferenceDrag(true);
+          return true;
+        }
+        this.#editReferenceLayer(null);
+        this.dispatchEvent(new CustomEvent('referenceedit', { detail: { index: null } }));
+        return true;
+      case 'Backspace':
+      case 'Delete':
+        event.preventDefault();
+        if (this.#canEditReference() && !this.#referenceDrag) {
+          this.dispatchEvent(new CustomEvent('referencedelete', { detail: { index } }));
+        }
+        return true;
+    }
+    const step = steps[event.key];
+    if (!step || event.ctrlKey || event.metaKey || event.altKey) { return false; }
+    event.preventDefault();
+    if (this.#referenceDrag || !this.#canEditReference()) { return true; }
+    const distance = event.shiftKey ? 10 : 1;
+    const box = clampReferenceBox({
+      x: reference.x + step[0] * distance,
+      y: reference.y + step[1] * distance,
+      width: reference.width,
+      height: reference.height,
+    }, this.width, this.height);
+    if (box.x === reference.x && box.y === reference.y) { return true; }
+    reference.x = box.x;
+    reference.y = box.y;
+    this.#renderReference(index);
+    this.#renderReferenceEdit();
+    this.#dispatchReferenceChange(index);
+    return true;
+  }
+
+  /**
+   * Show the edited reference: its box, where its slices fall in it
+   * (dashed) and the sides and corners that resize it. Sides along an
+   * axis without slices can't be dragged, so aren't shown.
+   */
+  #renderReferenceEdit() {
+    const layer = this.#editedReference();
+    const reference = layer?.reference;
+    this.$reference.classList.toggle('hide', !reference);
+    this.$wrapper.classList.toggle('reference-editing', !!reference);
+    if (!reference) {
+      this.$wrapper.classList.toggle('reference-hover', false);
+      this.$reference.replaceChildren();
+      return;
+    }
+    const totalSize = this.size + this.gridSize;
+    this.$reference.setAttribute('viewBox', `0 0 ${this.width * totalSize} ${this.height * totalSize}`);
+    // Box edges sit on grid lines, the middle of the gaps between cells.
+    const line = (value: number) => +(value * totalSize - this.gridSize / 2).toFixed(2);
+    const box = fitReferenceBox(reference);
+    const axes = referenceAxes(reference.tile, reference.slices);
+    const left = line(box.x);
+    const right = line(box.x + box.width);
+    const top = line(box.y);
+    const bottom = line(box.y + box.height);
+    const rect = `M${left},${top}H${right}V${bottom}H${left}Z`;
+    const parts = [`<path class="halo" d="${rect}"/>`, `<path class="outline" d="${rect}"/>`];
+    // Fixed parts end and start here, the middle repeats between.
+    const slices: string[] = [];
+    if (!axes.x.locked) {
+      slices.push(`M${line(box.x + axes.x.start)},${top}V${bottom}`);
+      if (axes.x.end > 0) { slices.push(`M${line(box.x + box.width - axes.x.end)},${top}V${bottom}`); }
+    }
+    if (!axes.y.locked) {
+      slices.push(`M${left},${line(box.y + axes.y.start)}H${right}`);
+      if (axes.y.end > 0) { slices.push(`M${left},${line(box.y + box.height - axes.y.end)}H${right}`); }
+    }
+    if (slices.length) {
+      parts.push(`<path class="slice" d="${slices.join('')}"/>`);
+    }
+    BOX_HANDLES.forEach(([sideX, sideY], index) => {
+      const movesX = sideX !== 0 && !axes.x.locked;
+      const movesY = sideY !== 0 && !axes.y.locked;
+      if (!movesX && !movesY) { return; }
+      // A corner resizing one axis acts as that side, shown on the side.
+      if ((sideX !== 0 && sideY !== 0) && (!movesX || !movesY)) { return; }
+      // Side handles only where there is room between the corners.
+      if ((sideX === 0 && box.width < 2) || (sideY === 0 && box.height < 2)) { return; }
+      const x = sideX < 0 ? left : sideX > 0 ? right : (left + right) / 2;
+      const y = sideY < 0 ? top : sideY > 0 ? bottom : (top + bottom) / 2;
+      parts.push(`<rect class="corner" data-handle="${index}" data-side="${sideX},${sideY}" x="${+(x - 4).toFixed(2)}" y="${+(y - 4).toFixed(2)}" width="8" height="8"/>`);
+    });
+    this.$reference.innerHTML = parts.join('');
+  }
+
   #withSymmetry(pixels: Pixel[]): Pixel[] {
     if (this.#symmetry === 'none') { return pixels; }
     return pixels.flatMap(({ x, y }) => getSymmetryPoints(x, y, this.width, this.height, this.#symmetry)
@@ -1984,6 +4557,7 @@ export default class PgInputPixelEditor extends HTMLElement {
       element.className = `guide ${horizontal ? 'horizontal' : 'vertical'}`;
       element.classList.toggle('selected', this.#isGridSelected({ type: 'guide', index }));
       element.classList.toggle('removing', dragging && drag.removing);
+      element.classList.toggle('slice', guide.slice === true);
       element.dataset.index = `${index}`;
       element.style[horizontal ? 'top' : 'left'] = gridLineToCss(Math.max(0, Math.min(max, position)));
       if (editing) {
@@ -1991,7 +4565,7 @@ export default class PgInputPixelEditor extends HTMLElement {
         const offset = document.createElement('span');
         offset.className = 'offset';
         offset.textContent = `${guide.offset}`;
-        offset.title = `${guide.offset} from the ${guide.edge} edge. Drag, or select and use the arrow keys.`;
+        offset.title = `${guide.offset} from the ${guide.edge} edge${guide.slice ? ', a slice' : ''}. Drag, or select and use the arrow keys. Double-click to ${guide.slice ? 'unmark it as' : 'mark it as'} a slice.`;
         element.append(offset);
       }
       children.push(element);
@@ -2208,6 +4782,22 @@ export default class PgInputPixelEditor extends HTMLElement {
         drag.removing = false;
       }
     }
+    // Double-clicking a guide marks it as a slice, or unmarks it. Counted
+    // here, not with dblclick: each press draws the guides again.
+    const now = performance.now();
+    const last = this.#lastGuideClick;
+    this.#lastGuideClick = null;
+    if (guide && !drag.created && !drag.moved) {
+      if (last && last.guide === guide && now - last.time <= GUIDE_DOUBLE_CLICK_MS) {
+        if (guide.slice) {
+          delete guide.slice;
+        } else {
+          guide.slice = true;
+        }
+      } else {
+        this.#lastGuideClick = { guide, time: now };
+      }
+    }
     if (drag.removing) {
       this.#guides.splice(target.index, 1);
       this.#gridSelected = null;
@@ -2366,65 +4956,128 @@ export default class PgInputPixelEditor extends HTMLElement {
 
   inputModeStamp(stamp: number[][]) {
     this.#inputStamp = stamp;
-    this.#inputMode = InputMode.Stamp;
+    this.#setInputMode(InputMode.Stamp);
     // Clear previous pixel
     this.#clearStampPreview();
   }
 
   inputModeCursor() {
-    this.#inputMode = InputMode.Cursor;
+    this.#setInputMode(InputMode.Cursor);
   }
 
   inputModeSelectRectangle() {
-    this.#inputMode = InputMode.SelectRectangle;
+    this.#setInputMode(InputMode.SelectRectangle);
   }
 
   inputModeSelectEllipse() {
-    this.#inputMode = InputMode.SelectEllipse;
+    this.#setInputMode(InputMode.SelectEllipse);
   }
 
   inputModeSelectLasso() {
-    this.#inputMode = InputMode.SelectLasso;
+    this.#setInputMode(InputMode.SelectLasso);
   }
 
   inputModeSelectMagicWand() {
-    this.#inputMode = InputMode.SelectMagicWand;
+    this.#setInputMode(InputMode.SelectMagicWand);
   }
 
   inputModePixel() {
-    this.#inputMode = InputMode.Pixel;
+    this.#setInputMode(InputMode.Pixel);
   }
 
   inputModeErase() {
-    this.#inputMode = InputMode.Erase;
+    this.#setInputMode(InputMode.Erase);
   }
 
   inputModeLine() {
-    this.#inputMode = InputMode.Line;
+    this.#setInputMode(InputMode.Line);
   }
 
   inputModeRectangle() {
-    this.#inputMode = InputMode.Rectangle;
+    this.#setInputMode(InputMode.Rectangle);
   }
 
   inputModeRectangleOutline() {
-    this.#inputMode = InputMode.RectangleOutline;
+    this.#setInputMode(InputMode.RectangleOutline);
   }
 
   inputModeEllipse() {
-    this.#inputMode = InputMode.Ellipse;
+    this.#setInputMode(InputMode.Ellipse);
   }
 
   inputModeEllipseOutline() {
-    this.#inputMode = InputMode.EllipseOutline;
+    this.#setInputMode(InputMode.EllipseOutline);
   }
 
   inputModeFill() {
-    this.#inputMode = InputMode.Fill;
+    this.#setInputMode(InputMode.Fill);
   }
 
   inputModeEyedropper() {
-    this.#inputMode = InputMode.Eyedropper;
+    this.#setInputMode(InputMode.Eyedropper);
+  }
+
+  /**
+   * Gradient tool: pressing on the canvas adds a gradient layer (see the
+   * `gradientstart` event) and paints its area, or uses the selection as
+   * its area. While a gradient layer is edited, see editGradient().
+   */
+  inputModeGradient() {
+    this.#setInputMode(InputMode.Gradient);
+  }
+
+  /**
+   * Pattern tool: pressing on the canvas adds a pattern layer (see the
+   * `patternstart` event) and paints its area, or uses the selection as
+   * its area. While a pattern layer is edited, see editPattern().
+   */
+  inputModePattern() {
+    this.#setInputMode(InputMode.Pattern);
+  }
+
+  /**
+   * The pen: click to add anchors, drag to pull out curve handles, click
+   * the first anchor to close the path, Enter or Escape to leave it open.
+   * Shift locks segments and handles to the angles pixel art draws
+   * cleanly. Clicking the edited path's outline adds an anchor, its open
+   * end draws on from it. A finished path dispatches `vectoradd`.
+   */
+  inputModeVectorPen() {
+    this.#setInputMode(InputMode.VectorPen);
+  }
+
+  /**
+   * Drag a straight line, Shift locks it to horizontal, vertical, 45° or
+   * 2:1. Dispatches `vectoradd`.
+   */
+  inputModeVectorLine() {
+    this.#setInputMode(InputMode.VectorLine);
+  }
+
+  /**
+   * Drag a rectangle, Shift for a square, Alt from its center. Dispatches
+   * `vectoradd`.
+   */
+  inputModeVectorRectangle() {
+    this.#setInputMode(InputMode.VectorRectangle);
+  }
+
+  /**
+   * Drag an ellipse, Shift for a circle, Alt from its center. Dispatches
+   * `vectoradd`.
+   */
+  inputModeVectorEllipse() {
+    this.#setInputMode(InputMode.VectorEllipse);
+  }
+
+  /**
+   * Reference tool: pressing a reference layer's box picks it (see the
+   * `selectlayer` event) and drags it; its sides and corners resize it.
+   * Never draws. The host adds reference layers, see setLayerReference().
+   */
+  inputModeReference() {
+    this.#setInputMode(InputMode.Reference);
+    this.#clearHover();
   }
 
   /**
@@ -2573,6 +5226,23 @@ export default class PgInputPixelEditor extends HTMLElement {
     } else if (this.#color > index) {
       this.#color -= 1;
     }
+    // Gradients keep drawing what they drew, a removed color transparent.
+    const removed = (color: number) => color === index ? -1 : color > index ? color - 1 : color;
+    this.#layers.forEach(({ gradient, pattern, vector, reference }) => {
+      if (gradient) {
+        gradient.stops = remapStops(gradient.stops, removed);
+      }
+      if (pattern) {
+        pattern.tile = remapTile(pattern.tile, removed);
+      }
+      if (reference) {
+        reference.tile = remapTile(reference.tile, removed);
+      }
+      if (vector) {
+        vector.stroke = Math.max(0, removed(vector.stroke));
+        vector.fill = Math.max(0, removed(vector.fill));
+      }
+    });
     this.#redraw();
     this.#handleColorsChange();
   }
@@ -2616,6 +5286,21 @@ export default class PgInputPixelEditor extends HTMLElement {
       }
     });
     this.#color = mapIndex(this.#color);
+    this.#layers.forEach(({ gradient, pattern, vector, reference }) => {
+      if (gradient) {
+        gradient.stops = remapStops(gradient.stops, mapIndex);
+      }
+      if (pattern) {
+        pattern.tile = remapTile(pattern.tile, mapIndex);
+      }
+      if (reference) {
+        reference.tile = remapTile(reference.tile, mapIndex);
+      }
+      if (vector) {
+        vector.stroke = mapIndex(vector.stroke);
+        vector.fill = mapIndex(vector.fill);
+      }
+    });
     this.#redraw();
     this.#handleColorsChange();
   }
@@ -2647,14 +5332,16 @@ export default class PgInputPixelEditor extends HTMLElement {
   }
 
   /**
-   * Get layer index with first valid color.
+   * Index of the topmost visible layer with a pixel at x, y, null when
+   * none has one (or x, y is off the canvas). Hidden layers are skipped.
    * @param x x
    * @param y y
    */
   getLayerAt(x: number, y: number) {
+    if (x < 0 || y < 0 || x >= this.width || y >= this.height) { return null; }
     for (let i = this.#data.length - 1; i >= 0; i--) {
-      const layer = this.#data[i];
-      if (layer[y][x] !== 0) {
+      if (!this.#isLayerVisible(i)) { continue; }
+      if (this.#data[i][y]?.[x]) {
         return i;
       }
     }
@@ -2682,7 +5369,23 @@ export default class PgInputPixelEditor extends HTMLElement {
       // Same inversion as `exclude`: `hidden: false` means visible.
       visible: !(optional.hidden ?? false),
       opacity: optional.opacity ?? 1,
+      ...(type === 'gradient' ? { gradient: this.#toGradientState(optional.gradient) } : {}),
+      ...(type === 'pattern' ? { pattern: this.#toPatternState(optional.pattern) } : {}),
+      ...(type === 'vector' ? { vector: normalizeVector(optional.vector) } : {}),
+      ...(type === 'reference' ? { reference: normalizeReference(optional.reference ?? {}) } : {}),
     });
+    if (type === 'gradient' || type === 'pattern') {
+      this.#renderFill(this.#layers.length - 1);
+      return;
+    }
+    if (type === 'vector') {
+      this.#renderVector(this.#layers.length - 1);
+      return;
+    }
+    if (type === 'reference') {
+      this.#renderReference(this.#layers.length - 1);
+      return;
+    }
     // short hand for initial data: `data` is this new layer's own color
     // group list (getData()'s per-layer shape), applied at its real index
     // — not routed through setData(), whose indexing is relative to the
@@ -2708,7 +5411,11 @@ export default class PgInputPixelEditor extends HTMLElement {
         });
         break;
       case 'reference':
-        console.log('reference', layerColorGroups);
+      case 'gradient':
+      case 'pattern':
+      case 'vector':
+        // Drawn from its settings, see setLayerGradient(),
+        // setLayerPattern(), setLayerVector() and setLayerReference().
         break;
       default:
         throw new Error(`unknown type ${type}`);
@@ -2724,7 +5431,9 @@ export default class PgInputPixelEditor extends HTMLElement {
    */
   setLayerData(index: number, layerColorGroups: { color: number; path: string }[]) {
     const layer = this.#data[index];
-    if (!layer || this.#layers[index]?.type === 'reference') { return; }
+    const type = this.#layers[index]?.type;
+    // Gradient, pattern and vector pixels are drawn from their settings.
+    if (!layer || type === 'reference' || type === 'gradient' || type === 'pattern' || type === 'vector') { return; }
     const grid = fillGrid(this.width, this.height);
     layerColorGroups.forEach(({ color, path }) => {
       maskToBitmap(path, this.width, this.height).forEach((row, y) => {
@@ -2758,6 +5467,20 @@ export default class PgInputPixelEditor extends HTMLElement {
       .map((layer) => layer > index ? layer - 1 : layer);
     if (this.#layer.length === 0) {
       this.#layer = [Math.max(0, Math.min(index, this.#data.length - 1))];
+    }
+    if (this.#fillLayer && !this.#layers.includes(this.#fillLayer)) {
+      this.#editFill(null);
+    }
+    if (this.#vectorLayer && !this.#layers.includes(this.#vectorLayer)) {
+      this.#editVectorLayer(null);
+    }
+    if (this.#referenceLayer && !this.#layers.includes(this.#referenceLayer)) {
+      this.#editReferenceLayer(null);
+    }
+    if (this.#vectorDraft?.target && !this.#layers.includes(this.#vectorDraft.target)) {
+      this.#vectorDraft = null;
+      this.#clearShapePreview();
+      this.#renderVectorEdit();
     }
     this.#redraw();
   }
@@ -2802,6 +5525,9 @@ export default class PgInputPixelEditor extends HTMLElement {
       locked: layer.locked,
       hidden: !layer.visible,
       opacity: layer.opacity,
+      ...(layer.gradient ? { gradient: this.getLayerGradient(index) as GradientLayer } : {}),
+      ...(layer.pattern ? { pattern: this.getLayerPattern(index) as PatternLayer } : {}),
+      ...(layer.vector ? { vector: this.getLayerVector(index) as Vector } : {}),
     };
   }
 
@@ -2921,6 +5647,10 @@ export default class PgInputPixelEditor extends HTMLElement {
     return this.#layers.map((layer, layerIndex) => {
       switch (layer.type) {
         case 'pixel':
+        case 'gradient':
+        case 'pattern':
+        case 'vector':
+        case 'reference':
           const colors = this.getLayerColorIndexes(layerIndex);
           return colors.map((color) => {
             return {
@@ -2931,8 +5661,6 @@ export default class PgInputPixelEditor extends HTMLElement {
               })[0],
             };
           });
-        case 'reference':
-          return { "id": "uuid", "position": [0, 0] }
         default:
           throw new Error('Not implemented');
       }

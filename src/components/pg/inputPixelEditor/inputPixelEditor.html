@@ -1,4 +1,5 @@
 <div part="wrapper" tabindex="0">
+  <canvas part="onion" class="cells" draggable="false"></canvas>
   <canvas part="editBase" class="cells" draggable="false"></canvas>
   <canvas part="canvas" class="cells" draggable="false"></canvas>
   <canvas part="preview" width="0" height="0" draggable="false"></canvas>
@@ -24,6 +25,17 @@
     <path part="symmetryPath" class="hide guide" d="" />
     <path part="selectionPath" class="hide" d="M9,7H1V1H9Z" filter="url(#whiteOutline)" />
     <path part="selectionPathPreview" class="hide preview" d="M9,7H1V1H9Z" filter="url(#whiteOutline)" />
+    <path part="fillArea" class="hide preview" d="" filter="url(#whiteOutline)" />
+    <path part="patternTile" class="hide" d="" filter="url(#whiteOutline)" />
+    <line part="gradientLineOutline" class="hide" />
+    <line part="gradientLine" class="hide" />
   </svg>
+  <div part="fill" class="hide">
+    <div part="gradientStart" class="point start" tabindex="0" role="button" aria-label="Gradient start"></div>
+    <div part="gradientEnd" class="point end" tabindex="0" role="button" aria-label="Gradient end"></div>
+    <div part="patternOrigin" class="point origin" tabindex="0" role="button" aria-label="Pattern origin"></div>
+  </div>
+  <svg part="vector" class="hide" viewBox="0 0 10 10"></svg>
+  <svg part="reference" class="hide" viewBox="0 0 10 10"></svg>
   <div part="grid" class="hide"></div>
 </div>

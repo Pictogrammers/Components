@@ -61,6 +61,11 @@ canvas {
     linear-gradient(transparent 1px, #000 1px calc(var(--pg-cell) - 1px), transparent 0);
 }
 
+/* Onion skins: faint images under the pixels, see setOnionSkins(). */
+[part="onion"] {
+  pointer-events: none;
+}
+
 /* White under painted pixels, seen as their edge while hovered. */
 [part="editBase"] {
   pointer-events: none;
@@ -169,6 +174,15 @@ path.hide {
   width: 1px;
 }
 
+/* Slice lines, ex: of a 9 slice sprite, are dashed. */
+[part="grid"] .guide.slice.horizontal::before {
+  background: repeating-linear-gradient(to right, var(--pg-guide-color) 0 4px, transparent 4px 7px);
+}
+
+[part="grid"] .guide.slice.vertical::before {
+  background: repeating-linear-gradient(to bottom, var(--pg-guide-color) 0 4px, transparent 4px 7px);
+}
+
 [part="grid"].editing .guide {
   pointer-events: auto;
 }
@@ -212,10 +226,11 @@ path.hide {
   transform: translateY(-50%);
 }
 
-/* Below the canvas, past the bottom ruler, to the right of the line. */
+/* Below the canvas, past the bottom ruler, centered on the line. */
 [part="grid"] .guide.vertical .offset {
   top: calc(100% + 14px);
-  left: 4px;
+  left: 50%;
+  transform: translateX(-50%);
 }
 
 [part="grid"] .guide:hover .offset,
@@ -359,4 +374,233 @@ path.hide {
   to {
     stroke-dashoffset: 0;
   }
+}
+/* Gradient and pattern editing, see editGradient() and editPattern(): a
+   gradient's points and the line between them, a pattern's origin and the
+   tile there. Points are dragged or moved with the arrow keys. */
+
+/* A white line under the blue one, not the whiteOutline filter: a filter
+   region sizes to the bounding box, which a horizontal or vertical line
+   has none of, so the line would vanish. */
+[part="gradientLineOutline"] {
+  stroke: #FFFFFF;
+  stroke-width: 4px;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+[part="gradientLine"] {
+  stroke: #1B79C8;
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+}
+
+/* One tile of a pattern, from its origin. */
+[part="patternTile"] {
+  fill: none;
+  stroke: #1B79C8;
+  stroke-width: 2px;
+  stroke-dasharray: 6 4;
+  vector-effect: non-scaling-stroke;
+}
+
+[part="gradientLine"].hide,
+[part="gradientLineOutline"].hide,
+[part="patternTile"].hide {
+  display: none;
+}
+
+[part="fill"] {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+[part="fill"].hide,
+[part="fill"] .hide {
+  display: none;
+}
+
+[part="fill"] .point {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: move;
+  outline: 0;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35);
+}
+
+[part="fill"] .point.start {
+  background: #1B79C8;
+  border: 3px solid #FFF;
+}
+
+[part="fill"] .point.end {
+  background: #FFF;
+  border: 4px solid #1B79C8;
+}
+
+/* A pattern's origin: square, like a tile's corner. */
+[part="fill"] .point.origin {
+  border-radius: 2px;
+  background: #1B79C8;
+  border: 3px solid #FFF;
+}
+
+[part="fill"] .point:focus-visible {
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35), 0 0 0 4px var(--pg-focus-color, rgb(79, 143, 249, 0.5));
+}
+
+[part="wrapper"].fill-editing [part="canvas"] {
+  cursor: crosshair;
+}
+
+/*
+ * Reference layer editing, see editReference(): its box, where its slices
+ * fall (dashed), and the sides and corners that resize it. Only those take
+ * the pointer; inside the box drags it.
+ */
+[part="reference"].hide {
+  display: none;
+}
+
+[part="reference"] path {
+  fill: none;
+  stroke-dasharray: none;
+  animation: none;
+  vector-effect: non-scaling-stroke;
+}
+
+[part="reference"] path.halo {
+  stroke: #FFF;
+  stroke-width: 3px;
+  stroke-opacity: 0.8;
+}
+
+[part="reference"] path.outline {
+  stroke: #1B79C8;
+  stroke-width: 1px;
+}
+
+[part="reference"] path.slice {
+  stroke: #1B79C8;
+  stroke-width: 1px;
+  stroke-opacity: 0.7;
+  stroke-dasharray: 3px 3px;
+}
+
+[part="reference"] rect {
+  fill: #FFF;
+  stroke: #1B79C8;
+  stroke-width: 1.5px;
+  pointer-events: all;
+}
+
+[part="reference"] [data-side="-1,-1"],
+[part="reference"] [data-side="1,1"] {
+  cursor: nwse-resize;
+}
+
+[part="reference"] [data-side="1,-1"],
+[part="reference"] [data-side="-1,1"] {
+  cursor: nesw-resize;
+}
+
+[part="reference"] [data-side="0,-1"],
+[part="reference"] [data-side="0,1"] {
+  cursor: ns-resize;
+}
+
+[part="reference"] [data-side="-1,0"],
+[part="reference"] [data-side="1,0"] {
+  cursor: ew-resize;
+}
+
+[part="wrapper"].reference-hover [part="canvas"] {
+  cursor: move;
+}
+
+/*
+ * Vector layer editing, see editVector(): the true outline, anchors
+ * (squares), curve handles (circles) and a rectangle's or ellipse's
+ * corners. Only the handles take the pointer.
+ */
+[part="vector"].hide {
+  display: none;
+}
+
+[part="vector"] path,
+[part="vector"] line {
+  fill: none;
+  stroke-dasharray: none;
+  animation: none;
+  vector-effect: non-scaling-stroke;
+}
+
+[part="vector"] path.halo {
+  stroke: #FFF;
+  stroke-width: 3px;
+  stroke-opacity: 0.8;
+}
+
+[part="vector"] path.outline,
+[part="vector"] line.handle-line {
+  stroke: #1B79C8;
+  stroke-width: 1px;
+}
+
+[part="vector"] path.bounds {
+  stroke: #1B79C8;
+  stroke-width: 1px;
+  stroke-dasharray: 3px 3px;
+}
+
+[part="vector"] path.draft {
+  stroke-dasharray: 4px 2px;
+}
+
+[part="vector"] path.rubber {
+  stroke-opacity: 0.6;
+}
+
+[part="vector"] rect,
+[part="vector"] circle {
+  fill: #FFF;
+  stroke: #1B79C8;
+  stroke-width: 1.5px;
+}
+
+[part="vector"] [data-kind] {
+  pointer-events: all;
+  cursor: default;
+}
+
+[part="vector"] rect.picked,
+[part="vector"] rect.first {
+  fill: #1B79C8;
+}
+
+[part="vector"] [data-side="-1,-1"],
+[part="vector"] [data-side="1,1"] {
+  cursor: nwse-resize;
+}
+
+[part="vector"] [data-side="1,-1"],
+[part="vector"] [data-side="-1,1"] {
+  cursor: nesw-resize;
+}
+
+[part="vector"] [data-side="0,-1"],
+[part="vector"] [data-side="0,1"] {
+  cursor: ns-resize;
+}
+
+[part="vector"] [data-side="-1,0"],
+[part="vector"] [data-side="1,0"] {
+  cursor: ew-resize;
 }
