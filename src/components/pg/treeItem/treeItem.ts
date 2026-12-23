@@ -1,5 +1,7 @@
 import { Component, Prop, Part, forEach } from '@pictogrammers/element';
 
+// Defines pg-icon: rows render once it is (the import below is a type).
+import '../icon/icon';
 import PgIcon from '../icon/icon';
 import PgTreeButtonIcon from '../treeButtonIcon/treeButtonIcon';
 
@@ -78,7 +80,7 @@ export default class PgTreeItem extends HTMLElement {
     this.$dropon.addEventListener('drop', this.#handleDropOn.bind(this));
     this.$dropbelow.addEventListener('dragenter', this.#handleDragBelowEnter.bind(this));
     this.$dropbelow.addEventListener('dragleave', this.#handleDragBelowLeave.bind(this));
-    this.$dropbelow.addEventListener('dragover', this.#handleDragOver.bind(this));
+    this.$dropbelow.addEventListener('dragover', this.#handleDragBelowOver.bind(this));
     this.$dropbelow.addEventListener('drop', this.#handleDropBelow.bind(this));
 
     forEach({
@@ -440,6 +442,7 @@ export default class PgTreeItem extends HTMLElement {
       composed: true,
       detail: {
         indexes: [this.index],
+        position: 'before',
         callback: (isValid: boolean) => {
           if (isValid) {
             e.dataTransfer!.dropEffect = 'move';
@@ -461,6 +464,7 @@ export default class PgTreeItem extends HTMLElement {
       composed: true,
       detail: {
         indexes: [this.index],
+        position: 'on',
         callback: (isValid: boolean) => {
           if (isValid) {
             e.dataTransfer!.dropEffect = 'move';
@@ -489,6 +493,7 @@ export default class PgTreeItem extends HTMLElement {
       composed: true,
       detail: {
         indexes: [this.index],
+        position: 'after',
         callback: (isValid: boolean) => {
           if (isValid) {
             e.dataTransfer!.dropEffect = 'move';
@@ -501,6 +506,77 @@ export default class PgTreeItem extends HTMLElement {
 
   #handleDragBelowLeave(e: DragEvent) {
     (e.target as HTMLElement).classList.toggle('drop', false);
+    this.#resetDropBelow();
+  }
+
+  /**
+   * The rows a drop below this one can land after: this row, then, while
+   * each is the last in its folder, the folder. The last row of an
+   * expanded folder shares its gap with the next row's drop above; its
+   * drop below is drawn over that (see CSS), and the pointer's x picks
+   * how deep the drop lands, as in Figma.
+   */
+  getDropTargets(): PgTreeItem[] {
+    const targets: PgTreeItem[] = [this];
+    let current: PgTreeItem = this;
+    while (current.parentElement && current.parentElement.lastElementChild === current) {
+      const root = current.parentElement.getRootNode();
+      const parent = root instanceof ShadowRoot ? root.host : null;
+      if (!(parent instanceof PgTreeItem)) { break; }
+      targets.push(parent);
+      current = parent;
+    }
+    return targets;
+  }
+
+  // Where a row's icon (or toggle) starts: drops left of it land outside.
+  #contentLeft() {
+    const rect = this.$item.getBoundingClientRect();
+    return rect.left + (parseFloat(getComputedStyle(this.$item).paddingLeft) || 0);
+  }
+
+  // Whether the tree takes a drop, see PgTree's canMove.
+  #canDropAfter(target: PgTreeItem) {
+    let valid = true;
+    target.dispatchEvent(new CustomEvent('itemdropenter', {
+      bubbles: true,
+      composed: true,
+      detail: {
+        indexes: [target.index],
+        position: 'after',
+        callback: (isValid: boolean) => { valid = isValid; },
+      }
+    }));
+    return valid;
+  }
+
+  // Index in getDropTargets() the pointer is over, and the one dropped on.
+  #dropPreferred = -1;
+  #dropDepth = 0;
+
+  #resetDropBelow() {
+    this.#dropPreferred = -1;
+    this.#dropDepth = 0;
+    this.$dropbelow.style.removeProperty('--pg-_drop-indent');
+  }
+
+  #handleDragBelowOver(e: DragEvent) {
+    this.#handleDragOver(e);
+    const targets = this.getDropTargets();
+    if (targets.length === 1) { return; }
+    // The deepest row starting at or left of the pointer.
+    let preferred = targets.findIndex((target) => target.#contentLeft() <= e.clientX);
+    if (preferred === -1) { preferred = targets.length - 1; }
+    if (preferred === this.#dropPreferred) { return; }
+    this.#dropPreferred = preferred;
+    // That one, else the nearest one the tree takes: outward first.
+    const depths = [...targets.keys()];
+    const order = [...depths.slice(preferred), ...depths.slice(0, preferred).reverse()];
+    const depth = order.find((i) => this.#canDropAfter(targets[i])) ?? preferred;
+    this.#dropDepth = depth;
+    // The line starts where the row it lands after does.
+    const indent = targets[depth].#contentLeft() - this.#contentLeft();
+    this.$dropbelow.style.setProperty('--pg-_drop-indent', `${indent}px`);
   }
 
   #handleDragOver(e: DragEvent) {
@@ -528,10 +604,12 @@ export default class PgTreeItem extends HTMLElement {
 
   #handleDropBelow(e: DragEvent) {
     (e.target as HTMLElement).classList.toggle('drop', false);
-    this.dispatchEvent(new CustomEvent('move', {
+    const target = this.getDropTargets()[this.#dropDepth] ?? this;
+    this.#resetDropBelow();
+    target.dispatchEvent(new CustomEvent('move', {
       bubbles: true,
       composed: true,
-      detail: { indexes: [this.index], position: 'after' }
+      detail: { indexes: [target.index], position: 'after' }
     }));
   }
 

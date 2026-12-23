@@ -6,7 +6,7 @@ import PgTree from './tree';
 const PG_TREE = 'pg-tree';
 
 function item(label: string) {
-  return { label, icon: { path: '' }, disableRename: true, isFolder: false };
+  return { label, icon: { path: 'M0 0h24v24H0z' }, disableRename: true, isFolder: false };
 }
 
 // Element connects components with custom tags after a Promise.
@@ -101,6 +101,84 @@ describe('pg-tree', () => {
     component.$items.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete' }));
     expect(removed.map((x: any) => x.data.label)).toEqual(['C']);
     expect(component.items.map((x: any) => x.label)).toEqual(['B']);
+  });
+
+  describe('dropping below the last item of a folder', () => {
+
+    function folder(label: string, items: any[]) {
+      return { ...item(label), isFolder: true, expanded: true, items };
+    }
+
+    // F (a, b, c), S
+    beforeEach(async () => {
+      component.items = [folder('F', [item('a'), item('b'), item('c')]), item('S')];
+      await connected();
+    });
+
+    function element(indexes: number[]): any {
+      return indexes.reduce((parent: any, i) => parent.$items.children[i], component);
+    }
+
+    function drag(type: string, clientX = 0) {
+      const event = new Event(type, { bubbles: true, cancelable: true, composed: true });
+      return Object.assign(event, { clientX, dataTransfer: { dropEffect: 'none' } });
+    }
+
+    // Dragged over the drop below c, at x, then dropped.
+    function dropBelowC(clientX: number) {
+      const c = element([0, 2]);
+      c.$dropbelow.dispatchEvent(drag('dragenter', clientX));
+      c.$dropbelow.dispatchEvent(drag('dragover', clientX));
+      c.$dropbelow.dispatchEvent(drag('drop', clientX));
+    }
+
+    function labels() {
+      return component.items.map((x: any) => x.items?.length
+        ? `${x.label}(${x.items.map((y: any) => y.label).join(',')})`
+        : x.label);
+    }
+
+    // Rows are indented by padding: F's starts at 0, c's at 16px.
+    function indent() {
+      element([0]).$item.style.paddingLeft = '0px';
+      element([0, 2]).$item.style.paddingLeft = '16px';
+    }
+
+    it('should land after it, in the folder', () => {
+      indent();
+      component.select([0, 0]);
+      dropBelowC(40);
+      expect(labels()).toEqual(['F(b,c,a)', 'S']);
+    });
+
+    it('should land after the folder, left of the item', () => {
+      indent();
+      component.select([0, 0]);
+      dropBelowC(4);
+      expect(labels()).toEqual(['F(b,c)', 'a', 'S']);
+    });
+
+    it('should only list the folders it is the last item of', () => {
+      expect(element([0, 2]).getDropTargets().map((x: any) => x.label)).toEqual(['c', 'F']);
+      expect(element([0, 1]).getDropTargets().map((x: any) => x.label)).toEqual(['b']);
+      expect(element([1]).getDropTargets().map((x: any) => x.label)).toEqual(['S']);
+    });
+
+    it('should land after the folder when canMove refuses the folder', () => {
+      indent();
+      // Only among the top level items.
+      component.canMove = (_items, target) => target.length === 1;
+      component.select([1]);
+      dropBelowC(40);
+      expect(labels()).toEqual(['F(a,b,c)', 'S']);
+      component.select([1]);
+      component.items.push(item('T'));
+      // T, from the end, after F.
+      component.select([2]);
+      dropBelowC(40);
+      expect(labels()).toEqual(['F(a,b,c)', 'T', 'S']);
+    });
+
   });
 
 });

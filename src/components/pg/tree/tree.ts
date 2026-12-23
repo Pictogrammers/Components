@@ -243,11 +243,21 @@ export default class PgTree extends HTMLElement {
   }
 
   #handleDropEnter(e: any) {
-    const { indexes, callback } = e.detail;
+    const { indexes, position, callback } = e.detail;
     const excludes = this.#calculateDragExcludes();
     const joined = indexes.join(',') as string;
     // Use comma-terminated prefix to prevent "0,1" from matching "0,10"
-    const isInvalid = excludes.some(ex => joined === ex || joined.startsWith(ex + ','));
+    let isInvalid = excludes.some(ex => joined === ex || joined.startsWith(ex + ','));
+    // Where it would land, when known, as a drop would check it.
+    if (!isInvalid && position && this.canMove) {
+      this.#syncSelection();
+      const selected = [...this.#selectedIndexes.values()] as number[][];
+      isInvalid = selected.length !== 0 && !this.canMove(
+        selected.map((idxs) => [...idxs]),
+        [...indexes],
+        position
+      );
+    }
     callback(!isInvalid);
   }
 
