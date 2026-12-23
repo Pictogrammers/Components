@@ -11,7 +11,7 @@ import PgPane from '@pictogrammers/components/pg/pane';
 
 | Attribute    | Description   |
 | ------------ | ------------- |
-| label        | Optional label shown on the divider rendered before this pane, and in its header (see `popout`). |
+| label        | Optional label shown on the divider rendered before this pane, or with `popout` in its header instead. |
 | minSize      | Minimum size in `rem` the pane can be resized to. |
 | defaultSize  | Initial size in `rem`. Leave unset (`0`) for the pane to share remaining space. |
 | size         | Current size in `rem`. Set to resize the pane; updated automatically while dragging. |
@@ -23,6 +23,7 @@ import PgPane from '@pictogrammers/components/pg/pane';
 | ---------- | ------------- |
 | resize     | Fired whenever the pane's effective size changes. `detail: { size }` |
 | hidechange | Fired when `hide` changes. `detail: { hide }` |
+| labelchange | Fired when `label` or `popout` changes, so `pg-split-panes` relabels the divider. Bubbles. `detail: { label, popout }` |
 | floatingchange | Fired when `floating` changes, ex: by the header's button. Bubbles. `detail: { floating }` |
 | floatdragstart, floatdrag, floatdragend | Fired while the header of a floating pane is dragged; `pg-split-panes` moves the pane. `floatdrag` has `detail: { dx, dy }`, the distance in px from where the drag started. |
 

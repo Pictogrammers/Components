@@ -76,6 +76,7 @@ export default class PgSplitPanes extends HTMLElement {
   connectedCallback() {
     this.$slot.addEventListener('slotchange', this.#handleSlotChange.bind(this));
     this.addEventListener('hidechange', this.#handleHideChange.bind(this));
+    this.addEventListener('labelchange', this.#handleLabelChange.bind(this));
     this.addEventListener('floatingchange', this.#handleFloatingChange.bind(this));
     window.addEventListener('resize', this.#handleWindowResize);
   }
@@ -133,7 +134,7 @@ export default class PgSplitPanes extends HTMLElement {
       }
       const divider = document.createElement('pg-partial-divider') as PgPartialDivider;
       divider.direction = this.direction;
-      divider.label = panes[i].label;
+      divider.label = this.#dividerLabel(pane);
       this.insertBefore(divider, pane);
       this.#dividerBefore.set(pane, divider);
       this.#wireDivider(divider, pane);
@@ -146,6 +147,23 @@ export default class PgSplitPanes extends HTMLElement {
     if (this.#panes.includes(e.target as PgPane)) {
       this.#syncDividers();
     }
+  }
+
+  #handleLabelChange(e: Event) {
+    // Also bubbles up from panes of nested pg-split-panes.
+    const pane = e.target as PgPane;
+    const divider = this.#dividerBefore.get(pane);
+    if (divider) {
+      divider.label = this.#dividerLabel(pane);
+    }
+  }
+
+  /**
+   * A divider shows the label of the pane after it, unless that pane's
+   * header (`popout`) shows it.
+   */
+  #dividerLabel(pane: PgPane) {
+    return pane.popout ? '' : pane.label;
   }
 
   #handleFloatingChange(e: Event) {

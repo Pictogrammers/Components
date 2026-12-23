@@ -22,7 +22,7 @@ import PgPane from '@pictogrammers/components/pg/pane';
 </pg-split-panes>
 ```
 
-A divider is rendered before every pane except the first. Its label comes from the `label` attribute of the pane that follows it.
+A divider is rendered before every pane except the first. Its label comes from the `label` attribute of the pane that follows it, kept up to date as it changes. A pane with `popout` shows its label in its own header, so its divider has none.
 
 Set `hide` on a pane to hide it. Dividers only show between visible panes, and dragging one resizes the nearest visible pane on each side.
 

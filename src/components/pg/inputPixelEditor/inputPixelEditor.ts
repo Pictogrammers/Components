@@ -96,13 +96,17 @@ import {
   Guide,
   GuideEdge,
   NamedLine,
+  clampNamedLine,
   getGuideMax,
   getGuideOffset,
   getGuidePosition,
+  getNamedLineMax,
   isHorizontalEdge,
+  namedLineText,
   normalizeGuides,
   normalizeNamedLines,
   pixelToGridLine,
+  stackHandles,
 } from './utils/gridGuides';
 
 export type { Guide, GuideEdge, NamedLine } from './utils/gridGuides';
@@ -4412,8 +4416,9 @@ export default class PgInputPixelEditor extends HTMLElement {
 
   /**
    * Replace the named lines: labeled horizontal lines `value` grid lines
-   * from the top, ex: `{ name: 'baseline', label: 'Baseline', value: 10 }`.
-   * Doesn't dispatch `namedlinechange`.
+   * from the top, ex: `{ name: 'baseline', label: 'Baseline', value: 10 }`,
+   * or with `vertical: true` vertical lines `value` grid lines from the
+   * left. Names are shared by both. Doesn't dispatch `namedlinechange`.
    */
   setNamedLines(lines: NamedLine[]) {
     this.#namedLines = normalizeNamedLines(lines);
@@ -4572,19 +4577,21 @@ export default class PgInputPixelEditor extends HTMLElement {
     });
     const side = this.#namedLineSide === 'auto' ? this.#autoLineSide : this.#namedLineSide;
     this.#namedLines.forEach((line) => {
-      if (line.value < 0 || line.value > this.height) { return; }
+      if (line.value < 0 || line.value > getNamedLineMax(line, this.width, this.height)) { return; }
       const element = document.createElement('div');
-      element.className = `line ${side}`;
+      // Vertical lines' handles sit below the canvas.
+      element.className = line.vertical ? 'line vertical' : `line ${side}`;
       element.classList.toggle('selected', this.#isGridSelected({ type: 'line', name: line.name }));
       element.dataset.name = line.name;
-      element.style.top = gridLineToCss(line.value);
+      element.style[line.vertical ? 'left' : 'top'] = gridLineToCss(line.value);
       if (line.color) {
         element.style.setProperty('--pg-line-color', line.color);
       }
       if (editing) {
         const handle = document.createElement('div');
         handle.className = 'handle';
-        handle.title = `${line.label}: ${line.value}. Drag, or select and use the arrow keys.`;
+        const text = namedLineText(line);
+        handle.title = `${line.label}: ${text}. Drag, or select and use the arrow keys.`;
         const triangle = document.createElement('span');
         triangle.className = 'triangle';
         const label = document.createElement('span');
@@ -4592,7 +4599,7 @@ export default class PgInputPixelEditor extends HTMLElement {
         label.textContent = line.label ?? line.name;
         const value = document.createElement('span');
         value.className = 'value';
-        value.textContent = `${line.value}`;
+        value.textContent = text;
         label.append(value);
         handle.append(triangle, label);
         element.append(handle);
@@ -4609,42 +4616,32 @@ export default class PgInputPixelEditor extends HTMLElement {
   /**
    * Handles of lines too close together to fit one above the other sit
    * side by side instead, each further out from the canvas than the last.
+   * Vertical lines' handles, below the canvas, stack downwards the same
+   * way when they can't sit side by side.
    * @param fitSide Also pick the side with room for them (auto)
    */
   #layoutNamedLineHandles(fitSide: boolean) {
     const gap = 2;
-    const items = (Array.from(this.$grid.querySelectorAll('.line')) as HTMLElement[])
-      .map((line) => {
-        const handle = line.querySelector('.handle');
-        if (!handle) { return null; }
-        const { top, bottom, width } = handle.getBoundingClientRect();
-        return { line, top, bottom, width };
-      })
-      .filter((item): item is { line: HTMLElement, top: number, bottom: number, width: number } => item !== null)
-      .sort((a, b) => (a.top + a.bottom) - (b.top + b.bottom));
-    if (!items.length) { return; }
-    // Columns out from the canvas: each takes the first one it clears.
-    const columns: { bottom: number, width: number }[] = [];
-    const placed = items.map((item) => {
-      let index = columns.findIndex((column) => column.bottom + gap <= item.top);
-      if (index === -1) {
-        columns.push({ bottom: -Infinity, width: 0 });
-        index = columns.length - 1;
-      }
-      columns[index].bottom = item.bottom;
-      columns[index].width = Math.max(columns[index].width, item.width);
-      return index;
-    });
-    const offsets: number[] = [];
-    let total = 0;
-    columns.forEach((column) => {
-      offsets.push(total);
-      total += column.width + gap;
-    });
-    items.forEach((item, i) => {
-      item.line.style.setProperty('--pg-handle-offset', `${offsets[placed[i]]}px`);
-    });
-    if (fitSide) {
+    const measure = (selector: string, vertical: boolean) => {
+      const items = (Array.from(this.$grid.querySelectorAll(selector)) as HTMLElement[])
+        .map((line) => {
+          const handle = line.querySelector('.handle');
+          if (!handle) { return null; }
+          const { top, bottom, left, right, width, height } = handle.getBoundingClientRect();
+          return vertical
+            ? { line, start: left, end: right, size: height }
+            : { line, start: top, end: bottom, size: width };
+        })
+        .filter((item): item is { line: HTMLElement, start: number, end: number, size: number } => item !== null);
+      const { rows, offsets, total } = stackHandles(items, gap);
+      items.forEach((item, i) => {
+        item.line.style.setProperty('--pg-handle-offset', `${offsets[rows[i]]}px`);
+      });
+      return { count: items.length, total };
+    };
+    measure('.line.vertical', true);
+    const { count, total } = measure('.line:not(.vertical)', false);
+    if (fitSide && count) {
       this.#fitNamedLineSide(total);
     }
   }
@@ -4664,7 +4661,7 @@ export default class PgInputPixelEditor extends HTMLElement {
     const side = leftSpace >= needed || leftSpace >= rightSpace ? 'left' : 'right';
     if (side === this.#autoLineSide) { return; }
     this.#autoLineSide = side;
-    this.$grid.querySelectorAll('.line').forEach((line) => {
+    this.$grid.querySelectorAll('.line:not(.vertical)').forEach((line) => {
       line.classList.toggle('left', side === 'left');
       line.classList.toggle('right', side === 'right');
     });
@@ -4754,8 +4751,12 @@ export default class PgInputPixelEditor extends HTMLElement {
     } else {
       const line = this.#namedLines.find((item) => item.name === target.name);
       if (!line) { return; }
-      const position = pixelToGridLine(event.clientY - rect.top, this.size, this.gridSize);
-      line.value = Math.max(0, Math.min(this.height, position));
+      const position = pixelToGridLine(
+        line.vertical ? event.clientX - rect.left : event.clientY - rect.top,
+        this.size,
+        this.gridSize
+      );
+      line.value = clampNamedLine(line, position, this.width, this.height);
     }
     this.#renderGrid();
   }
@@ -4873,8 +4874,10 @@ export default class PgInputPixelEditor extends HTMLElement {
   #nudgeGrid(target: GridTarget, deltaX: number, deltaY: number) {
     if (target.type === 'line') {
       const line = this.#namedLines.find((item) => item.name === target.name);
-      if (!line || deltaY === 0) { return; }
-      const value = Math.max(0, Math.min(this.height, line.value + deltaY));
+      // Left and Right move vertical lines, Up and Down horizontal ones.
+      const delta = line?.vertical ? deltaX : deltaY;
+      if (!line || delta === 0) { return; }
+      const value = clampNamedLine(line, line.value + delta, this.width, this.height);
       if (value === line.value) { return; }
       line.value = value;
       this.#renderGrid();

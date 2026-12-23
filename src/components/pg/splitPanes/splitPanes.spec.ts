@@ -68,6 +68,32 @@ describe('pg-split-panes', () => {
     expect(shownDividers(component)).toEqual([panes[2].previousElementSibling]);
   });
 
+  it('should label a divider with the pane after it, unless that pane has a header', async () => {
+    const c = document.createElement(PG_SPLIT_PANES);
+    const [first, second, third] = [0, 1, 2].map(() => document.createElement('pg-pane') as PgPane);
+    second.label = 'Layers';
+    second.popout = true;
+    third.label = 'Details';
+    c.append(first, second, third);
+    document.body.appendChild(c);
+    await nextSlotChange();
+    const label = (pane: PgPane) => {
+      const $label = selectPart<HTMLElement>(pane.previousElementSibling as HTMLElement, 'label');
+      return $label.classList.contains('hide') ? null : $label.textContent;
+    };
+    // The popout pane's header shows its label instead.
+    expect(label(second)).toBeNull();
+    expect(label(third)).toBe('Details');
+
+    second.popout = false;
+    expect(label(second)).toBe('Layers');
+    third.popout = true;
+    expect(label(third)).toBeNull();
+    third.popout = false;
+    third.label = 'Info';
+    expect(label(third)).toBe('Info');
+  });
+
   describe('floating panes', () => {
     const proto = HTMLElement.prototype as any;
     const hadPopover = 'showPopover' in proto;

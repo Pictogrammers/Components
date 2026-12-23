@@ -21,14 +21,34 @@ export interface Guide {
 }
 
 /**
- * A labeled horizontal line, `value` lines from the top.
+ * A labeled line: horizontal, `value` lines from the top, or with
+ * `vertical`, `value` lines from the left.
  */
 export interface NamedLine {
   name: string;
   label?: string;
   value: number;
+  // A vertical line, its value counted from the left edge.
+  vertical?: boolean;
+  // Grid lines it can be moved between. Without `max`, up to the far
+  // edge; a `max` past it lets the line out past the canvas.
+  min?: number;
+  max?: number;
+  // Its value is shown as the distance from this grid line, ex: a glyph's
+  // advance from its pen position. Events still give the grid line.
+  from?: number;
   // Any CSS color, defaults to --pg-input-pixel-editor-line-color.
   color?: string;
+}
+
+/**
+ * A handle placed by stackHandles(): where it starts and ends along the
+ * canvas edge, and its size out from it.
+ */
+export interface HandleSpan {
+  start: number;
+  end: number;
+  size: number;
 }
 
 export const GUIDE_EDGES: GuideEdge[] = ['top', 'right', 'bottom', 'left'];
@@ -90,7 +110,8 @@ export function normalizeGuides(guides: unknown): Guide[] {
 }
 
 /**
- * Named lines with a name and a whole number value, copied.
+ * Named lines with a name and a whole number value, copied. `vertical` is
+ * kept only when true; `min`, `max` and `from` only when whole numbers.
  */
 export function normalizeNamedLines(lines: unknown): NamedLine[] {
   if (!Array.isArray(lines)) { return []; }
@@ -99,12 +120,79 @@ export function normalizeNamedLines(lines: unknown): NamedLine[] {
       && typeof line.name === 'string'
       && line.name !== ''
       && Number.isInteger(line.value))
-    .map(({ name, label, value, color }) => ({
+    .map(({ name, label, value, vertical, min, max, from, color }) => ({
       name,
       label: typeof label === 'string' ? label : name,
       value,
+      ...(vertical === true ? { vertical } : {}),
+      ...(Number.isInteger(min) ? { min } : {}),
+      ...(Number.isInteger(max) ? { max } : {}),
+      ...(Number.isInteger(from) ? { from } : {}),
       ...(typeof color === 'string' ? { color } : {}),
     }));
+}
+
+/**
+ * Last grid line a named line is shown on: the bottom edge (the right edge
+ * for a vertical line), or its `max` past it.
+ */
+export function getNamedLineMax(line: NamedLine, width: number, height: number) {
+  const edge = line.vertical ? width : height;
+  return Math.max(edge, line.max ?? edge);
+}
+
+/**
+ * A position for a named line: from the top (or left) edge to the far
+ * edge, within its own `min` and `max`. A `max` past the far edge lets it
+ * out past the canvas, ex: so the page can make the canvas bigger. A
+ * `min` past `max` wins.
+ */
+export function clampNamedLine(line: NamedLine, position: number, width: number, height: number) {
+  const edge = line.vertical ? width : height;
+  const min = Math.max(0, line.min ?? 0);
+  const max = line.max ?? edge;
+  return Math.max(min, Math.min(max, position));
+}
+
+/**
+ * The number a named line's handle shows: its grid line, or its distance
+ * from `from`.
+ */
+export function namedLineText(line: NamedLine) {
+  return `${line.value - (line.from ?? 0)}`;
+}
+
+/**
+ * Place handles along a canvas edge so none overlap: each takes the first
+ * row out from the canvas it clears, in order along the edge (by center).
+ * Rows are as deep as their deepest handle.
+ * @returns Each handle's row, and each row's distance from the canvas
+ */
+export function stackHandles(spans: HandleSpan[], gap: number) {
+  const order = spans
+    .map((span, index) => ({ span, index }))
+    .sort((a, b) => (a.span.start + a.span.end) - (b.span.start + b.span.end));
+  const ends: number[] = [];
+  const sizes: number[] = [];
+  const rows = new Array<number>(spans.length).fill(0);
+  order.forEach(({ span, index }) => {
+    let row = ends.findIndex((end) => end + gap <= span.start);
+    if (row === -1) {
+      ends.push(-Infinity);
+      sizes.push(0);
+      row = ends.length - 1;
+    }
+    ends[row] = span.end;
+    sizes[row] = Math.max(sizes[row], span.size);
+    rows[index] = row;
+  });
+  const offsets: number[] = [];
+  let total = 0;
+  sizes.forEach((size) => {
+    offsets.push(total);
+    total += size + gap;
+  });
+  return { rows, offsets, total };
 }
 
 /**

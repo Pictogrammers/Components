@@ -1,5 +1,9 @@
+/* The input sizes to its text (field-sizing: content), so as a flex or grid
+   item the host would otherwise never shrink below the whole text and
+   would overflow its container. */
 :host {
   display: block;
+  min-width: 0;
   font-family: var(--pg-font-family, system-ui);
 }
 

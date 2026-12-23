@@ -58,6 +58,14 @@ export default class PgPane extends HTMLElement {
     if (changes.label || changes.popout || changes.floating) {
       this.#renderHeader();
     }
+    if (changes.label || changes.popout) {
+      // pg-split-panes labels the divider before this pane, unless its
+      // header (`popout`) shows the label.
+      this.dispatchEvent(new CustomEvent('labelchange', {
+        detail: { label: this.label, popout: this.popout },
+        bubbles: true
+      }));
+    }
     if (changes.floating && this.floating !== this.#lastFloating) {
       this.#lastFloating = this.floating;
       // pg-split-panes floats the pane, or puts it back.

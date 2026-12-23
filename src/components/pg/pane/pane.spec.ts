@@ -75,6 +75,19 @@ describe('pg-pane', () => {
     expect(component.hasAttribute('role')).toBe(false);
   });
 
+  it('should dispatch labelchange when its label or popout changes', () => {
+    const component = selectComponent<PgPane>(PG_PANE);
+    const fn = vi.fn();
+    component.addEventListener('labelchange', fn);
+    component.label = 'Layers';
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(fn.mock.calls[0][0].detail).toEqual({ label: 'Layers', popout: false });
+    expect(fn.mock.calls[0][0].bubbles).toBe(true);
+    component.popout = true;
+    expect(fn).toHaveBeenCalledTimes(2);
+    expect(fn.mock.calls[1][0].detail).toEqual({ label: 'Layers', popout: true });
+  });
+
   it('should show its header while floating, even without popout', () => {
     const component = selectComponent<PgPane>(PG_PANE);
     component.floating = true;

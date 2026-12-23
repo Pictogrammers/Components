@@ -33,7 +33,7 @@ import PgInputPixelEditor, {
 | `selectlayer` |          | `{ detail: { color, index } }` — fired on a press in cursor input mode: `index` is the topmost visible layer with a pixel there (see `getLayerAt()`), `null` for none. On a vector layer that isn't edited, call `editVector(index)` from the handler and the same press drags the shape, on a reference layer `editReference(index)`. In reference input mode, fired for the topmost visible reference box under the press |
 | `pickcolor`   |          | `{ detail: { color } }` — eyedropper or Alt+click picked a color index |
 | `guideschange` |         | `{ detail: { guides } }` — a guide was added, moved, removed or (un)marked as a slice in grid editing |
-| `namedlinechange` |      | `{ detail: { name, value, lines } }` — a named line was moved in grid editing |
+| `namedlinechange` |      | `{ detail: { name, value, lines } }` — a named line was moved in grid editing. `value` is its grid line, even with `from`. |
 | `grideditingchange` |    | `{ detail: { editing } }` — Escape ended grid editing (not fired by `setGridEditing()`) |
 | `gradientstart` |        | `{ detail: { x, y, selection } }` — cancelable. The gradient tool was pressed where no gradient layer is edited. Add a gradient layer, call `editGradient()` and `preventDefault()`; otherwise the editor adds its own on top. See [Gradient Layers](#gradient-layers) |
 | `gradientchange` |       | `{ detail: { index, gradient } }` — a gradient's points or area changed on the canvas (not fired by `setLayerGradient()`) |
@@ -160,7 +160,7 @@ See usage for each method below.
 | `setGuides(guides)` / `getGuides()` | -  | Guides relative to an edge, `{ edge: 'top' \| 'right' \| 'bottom' \| 'left', offset, slice? }[]`. See [Grid](#grid). |
 | `addGuide(edge, offset)` | -  | Add a guide. Returns its index, or `-1` when invalid. |
 | `removeGuide(index)` | -  | Remove a guide. |
-| `setNamedLines(lines)` / `getNamedLines()` | -  | Labeled horizontal lines, `{ name, label?, value, color? }[]`. |
+| `setNamedLines(lines)` / `getNamedLines()` | -  | Labeled lines, `{ name, label?, value, vertical?, min?, max?, from?, color? }[]`: horizontal, or vertical with `vertical: true`. |
 | `setGridVisible(visible)` / `getGridVisible()` | -  | Show guides and named lines (default `true`). Grid editing always shows them. |
 | `setGridEditing(editing)` / `getGridEditing()` | -  | Add, move and remove guides and move named lines. Drawing is off meanwhile. |
 | `setNamedLineSide(side)` | -  | Named line handles on `left`, `right` or `auto` (default: left unless cut off there). |
@@ -667,12 +667,18 @@ this.$input.addEventListener('guideschange', (e: any) => {
 
 ### Named Lines
 
-Named lines are labeled horizontal lines, `value` lines from the top, ex: the shared lines of a font. They default to `--pg-input-pixel-editor-line-color` (pink) and can set their own `color`.
+Named lines are labeled horizontal lines, `value` lines from the top, ex: the shared lines of a font. With `vertical: true` they are vertical lines, `value` lines from the left, ex: a glyph's pen position and advance. They default to `--pg-input-pixel-editor-line-color` (pink) and can set their own `color`.
+
+- `min` / `max`: the grid lines it can be moved between (`min` wins over `max`). Without `max` it stops at the far edge; a `max` past the edge lets it be dragged out past the canvas, where it is shown, ex: so the page can make the canvas bigger to fit it. Other lines outside the canvas are kept, but not shown.
+- `from`: its handle shows its distance from this grid line instead of its own, ex: `{ name: 'advance', value: 9, vertical: true, from: 3 }` shows 6. `namedlinechange` still gives the grid line (9).
+- Names are shared by horizontal and vertical lines.
 
 ```typescript
 this.$input.setNamedLines([
   { name: 'capHeight', label: 'Cap Height', value: 3 },
   { name: 'baseline', label: 'Baseline', value: 10 },
+  { name: 'origin', label: 'Origin', value: 2, vertical: true },
+  { name: 'advance', label: 'Advance', value: 9, vertical: true, min: 2, from: 2 },
 ]);
 this.$input.addEventListener('namedlinechange', (e: any) => {
   const { name, value, lines } = e.detail;
@@ -686,13 +692,13 @@ this.$input.addEventListener('namedlinechange', (e: any) => {
 
 - A ruler along each edge. Drag from one into the canvas to add a guide relative to that edge, or click it to add one a line in.
 - Guides that can be dragged. Dropping one on (or past) an edge removes it. Each shows its offset from its edge, in the guide color: right of the canvas for horizontal guides, below it and centered on the line for vertical ones. The label drags the guide too. Double-click a guide to mark it as a slice (dashed), or unmark it; dispatches `guideschange`.
-- A triangle handle with the label and value at the end of each named line. Drag it to move the line, from `0` to `height`. Handles of lines too close to fit one above the other sit side by side. Handles sit on the left unless the nearest scroll container (or page) would cut them off there; see `setNamedLineSide()`.
+- A triangle handle with the label and value at the end of each named line. Drag it to move the line, from `0` to `height` (`width` for vertical lines), within its `min` and `max` (which can be past the edge). Handles of lines too close to fit one above the other sit side by side. Handles sit on the left unless the nearest scroll container (or page) would cut them off there; see `setNamedLineSide()`. Vertical lines' handles sit below the canvas, centered on the line, and stack downwards when too close to sit side by side.
 
 Click a guide or handle to select it, then use the keys below. Clicking the canvas deselects it.
 
 | Keys | Description |
 | ---- | ----------- |
-| `Arrow Keys` | Move the selected guide or named line by 1. Keys stop a guide one line inside the edge. |
+| `Arrow Keys` | Move the selected guide or named line by 1: Up and Down for horizontal lines, Left and Right for vertical ones. Keys stop a guide one line inside the edge. |
 | `Shift + Arrow Keys` | Move by 10. |
 | `Delete` / `Backspace` | Remove the selected guide. Named lines can't be removed here. |
 | `Escape` | Cancel a drag in progress, otherwise end grid editing (dispatches `grideditingchange`). Works without focus; ignored in text fields, open popovers and modals. |
