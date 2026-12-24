@@ -4,12 +4,15 @@ import getEllipseOutlinePixels from './getEllipseOutlinePixels';
 import getRectangleOutlinePixels from './getRectangleOutlinePixels';
 import { isPixelPerfectCorner } from './pixelPerfect';
 import {
+  DEFAULT_VECTOR_OPTIONS,
   VectorNode,
+  VectorParametric,
   VectorPath,
   VectorShape,
   clampNodesMove,
   clampShapeMove,
   cloneShape,
+  gearHole,
   insertNode,
   isClosedShape,
   maxRectangleRadius,
@@ -17,26 +20,35 @@ import {
   moveNode,
   moveNodes,
   nearestOnPath,
+  normalizeShape,
+  normalizeShapeOptions,
   normalizeVector,
   pathCells,
   rectanglePath,
   rectangleRadius,
   removeNode,
+  placeShape,
   removeNodes,
   renderVector,
+  shapeAspect,
   shapeBounds,
   shapeCells,
   shapeFillCells,
+  shapeFrame,
+  shapeOptions,
+  shapeOutline,
   shapePathData,
   snapAnchor,
   snapHandle,
   snapVectorAngle,
   toggleSmooth,
+  toolShape,
   translateShape,
   vectorBounds,
   vectorFillCells,
   vectorNudge,
   vectorStrokeCells,
+  withBox,
 } from './vector';
 
 const path = (nodes: VectorNode[], closed = false): VectorPath => ({ type: 'path', nodes, closed });
@@ -579,5 +591,180 @@ describe('rounded rectangles', () => {
     expect(round.nodes.map(({ point }) => point)).toEqual([[2, 0], [4, 2], [2, 4], [0, 2]]);
     expect(round.nodes.every((node) => node.smooth && node.in && node.out)).toBe(true);
     expect(shapePathData(rounded([8, 6], 2), (point) => point)).toBe(shapePathData(sides, (point) => point));
+  });
+});
+
+describe('polygons, stars and gears', () => {
+  const mirroredX = (cells: { x: number, y: number }[], width: number) => keys(cells.map(({ x, y }) => ({ x: width - x, y })));
+  const mirroredY = (cells: { x: number, y: number }[], height: number) => keys(cells.map(({ x, y }) => ({ x, y: height - y })));
+
+  it('keep their settings in range, and a turn only when they have one', () => {
+    expect(normalizeShape({ type: 'star', from: [0.4, 0], to: [9, 9], points: 2, inner: 140, rotation: -90 }))
+      .toEqual({ type: 'star', from: [0, 0], to: [9, 9], points: 3, inner: 100, rotation: 270 });
+    expect(normalizeShape({ type: 'polygon', from: [0, 0], to: [9, 9], rotation: 360 }))
+      .toEqual({ type: 'polygon', from: [0, 0], to: [9, 9], sides: DEFAULT_VECTOR_OPTIONS.sides });
+    expect(normalizeShape({ type: 'gear', from: [0, 0], to: [9, 9], teeth: 12.4, depth: 0, hole: -5 }))
+      .toEqual({ type: 'gear', from: [0, 0], to: [9, 9], teeth: 12, depth: 1, hole: 0 });
+    expect(normalizeShape({ type: 'gear', from: [0, 0] })).toEqual({ type: 'path', nodes: [], closed: false });
+    expect(normalizeShapeOptions({ radius: -2, sides: 100, inner: 0.4 })).toEqual({
+      ...DEFAULT_VECTOR_OPTIONS, radius: 0, sides: 64, inner: 1,
+    });
+  });
+
+  it('are drawn by the tools with their settings', () => {
+    expect(toolShape('star', [1, 2], [9, 8], { points: 6, inner: 50, sides: 9 }))
+      .toEqual({ type: 'star', from: [1, 2], to: [9, 8], points: 6, inner: 50 });
+    expect(toolShape('rectangle', [0, 0], [4, 4], { radius: 0 })).toEqual({ type: 'rectangle', from: [0, 0], to: [4, 4] });
+    expect(toolShape('gear', [0, 0], [4, 4], {}, 45)).toEqual({
+      type: 'gear', from: [0, 0], to: [4, 4], teeth: 8, depth: 25, hole: 35, rotation: 45,
+    });
+    expect(shapeOptions({ type: 'star', from: [0, 0], to: [4, 4], points: 7, inner: 20 })).toEqual({ points: 7, inner: 20, radius: 0 });
+    // A corner radius for polygons and stars, not gears.
+    expect(toolShape('polygon', [0, 0], [8, 8], { radius: 2 })).toEqual({ type: 'polygon', from: [0, 0], to: [8, 8], sides: 6, radius: 2 });
+    expect(toolShape('gear', [0, 0], [8, 8], { radius: 2 })).not.toHaveProperty('radius');
+    expect(normalizeShape({ type: 'star', from: [0, 0], to: [9, 9], radius: 2.6 })).toMatchObject({ radius: 3 });
+    expect(normalizeShape({ type: 'star', from: [0, 0], to: [9, 9], radius: -1 })).not.toHaveProperty('radius');
+  });
+
+  it('round their corners with a radius', () => {
+    const square: VectorParametric = { type: 'polygon', from: [0, 0], to: [10, 10], sides: 4, rotation: 45, radius: 3 };
+    const path = shapeOutline(square);
+    // Each corner: an anchor on either side, 3 pixels along, a curve between.
+    expect(path.nodes.map(({ point }) => point)).toEqual([
+      [7, 0], [10, 3], [10, 7], [7, 10], [3, 10], [0, 7], [0, 3], [3, 0],
+    ]);
+    expect(path.nodes[0].out).toEqual([8.75, 0]);
+    expect(path.nodes[1].in).toEqual([10, 1.25]);
+    const cells = keys(shapeCells(square));
+    expect(cells).not.toContain('10,0');
+    expect(cells).toContain('5,0');
+    // As large as the sides allow: arcs meet halfway, one smooth anchor.
+    const round = shapeOutline({ ...square, radius: 100 });
+    expect(round.nodes.map(({ point }) => point)).toEqual([[5, 0], [10, 5], [5, 10], [0, 5]]);
+    expect(round.nodes.every((node) => node.smooth && node.in && node.out)).toBe(true);
+    // Star inner corners round too.
+    const star: VectorParametric = { type: 'star', from: [0, 0], to: [20, 19], points: 5, inner: 50 };
+    expect(shapeOutline({ ...star, radius: 2 }).nodes.length).toBe(20);
+    expect(keys(shapeCells(star))).toContain('10,0');
+    expect(keys(shapeCells({ ...star, radius: 2 }))).not.toContain('10,0');
+    expect(shapePathData({ ...star, radius: 2 }, (point) => point)).toContain('C');
+  });
+
+  it('draw rounded corners the same either side of their middle, flipped and turned', () => {
+    let checked = 0;
+    for (const type of ['polygon', 'star'] as const) {
+      for (const count of [3, 4, 5, 6]) {
+        for (const radius of [1, 2, 4]) {
+          for (const [w, h] of [[12, 12], [16, 10], [20, 20]]) {
+            const shape = toolShape(type, [0, 0], [w, h], { sides: count, points: count, inner: 50, radius });
+            const cells = shapeCells(shape);
+            expect(mirroredX(cells, w)).toEqual(keys(cells));
+            expect(mirroredX(shapeFillCells(shape), w)).toEqual(keys(shapeFillCells(shape)));
+            const down = shapeCells({ ...shape, rotation: 180 } as VectorShape);
+            expect(keys(down)).toEqual(mirroredY(cells, h));
+            const right = shapeCells({ ...shape, to: [h, w], rotation: 90 } as VectorShape);
+            expect(keys(right)).toEqual(keys(cells.map(({ x, y }) => ({ x: h - y, y: x }))));
+            checked++;
+          }
+        }
+      }
+    }
+    expect(checked).toBe(72);
+  });
+
+  it('fill their box, corners on pixels', () => {
+    const triangle = shapeOutline({ type: 'polygon', from: [0, 0], to: [8, 6], sides: 3 });
+    expect(triangle.closed).toBe(true);
+    expect(triangle.nodes.map(({ point }) => point)).toEqual([[4, 0], [8, 6], [0, 6]]);
+    const diamond = shapeOutline({ type: 'polygon', from: [0, 0], to: [6, 6], sides: 4 });
+    expect(diamond.nodes.map(({ point }) => point)).toEqual([[3, 0], [6, 3], [3, 6], [0, 3]]);
+    // Turned an eighth: a square.
+    const square = shapeOutline({ type: 'polygon', from: [0, 0], to: [6, 6], sides: 4, rotation: 45 });
+    expect(square.nodes.map(({ point }) => point)).toEqual([[6, 0], [6, 6], [0, 6], [0, 0]]);
+    expect(shapeBounds({ type: 'star', from: [2, 3], to: [12, 12], points: 5, inner: 38 })).toEqual({ minX: 2, minY: 3, maxX: 12, maxY: 12 });
+    const cells = shapeCells({ type: 'star', from: [2, 3], to: [12, 12], points: 5, inner: 38 });
+    expect(Math.min(...cells.map(({ x }) => x))).toBe(2);
+    expect(Math.max(...cells.map(({ y }) => y))).toBe(12);
+  });
+
+  it('draw the same either side of their middle', () => {
+    const shapes: VectorShape[] = [
+      { type: 'polygon', from: [0, 0], to: [14, 12], sides: 3 },
+      { type: 'polygon', from: [0, 0], to: [16, 14], sides: 6 },
+      { type: 'polygon', from: [0, 0], to: [12, 11], sides: 5 },
+      { type: 'star', from: [0, 0], to: [16, 15], points: 5, inner: 38 },
+      { type: 'gear', from: [0, 0], to: [16, 16], teeth: 8, depth: 25, hole: 35 },
+      { type: 'gear', from: [0, 0], to: [23, 23], teeth: 12, depth: 20, hole: 30 },
+    ];
+    shapes.forEach((shape) => {
+      const { maxX } = shapeBounds(shape)!;
+      [shapeCells(shape), shapeFillCells(shape), vectorStrokeCells({ shape, stroke: 1, fill: 0, weight: 3, align: 'inner' })]
+        .forEach((cells) => expect(mirroredX(cells, maxX)).toEqual(keys(cells)));
+    });
+    // Even teeth and sides: the same top and bottom too.
+    const gear = shapes[4];
+    expect(mirroredY(shapeCells(gear), 16)).toEqual(keys(shapeCells(gear)));
+    const hexagon = shapes[1];
+    expect(mirroredY(shapeCells(hexagon), 14)).toEqual(keys(shapeCells(hexagon)));
+  });
+
+  it('draw flipped and turned a quarter as their pixels flip and turn', () => {
+    let checked = 0;
+    for (const type of ['polygon', 'star', 'gear'] as const) {
+      for (const count of [3, 5, 6, 7]) {
+        // Middles on pixels: a corner can't fall between two there.
+        for (const [w, h] of [[8, 8], [12, 10], [14, 14], [16, 10], [20, 20]]) {
+          const shape = toolShape(type, [0, 0], [w, h], { sides: count, points: count, teeth: count, hole: 30 });
+          const cells = shapeCells(shape);
+          // Pointing down: its pixels upside down.
+          const down = shapeCells({ ...shape, rotation: 180 } as VectorShape);
+          expect(keys(down)).toEqual(mirroredY(cells, h));
+          // Pointing right in the turned box: its pixels turned clockwise.
+          // (Not a gear's hole: pixel ellipses don't turn exactly.)
+          const solid = { ...shape, hole: 0 } as VectorShape;
+          const right = shapeCells({ ...solid, to: [h, w], rotation: 90 } as VectorShape);
+          expect(keys(right)).toEqual(keys(shapeCells(solid).map(({ x, y }) => ({ x: h - y, y: x }))));
+          checked++;
+        }
+      }
+    }
+    expect(checked).toBe(60);
+  });
+
+  it('cut a gear\'s hole out of its fill, keeping its outline', () => {
+    const gear: VectorShape = { type: 'gear', from: [0, 0], to: [16, 16], teeth: 8, depth: 25, hole: 35 };
+    const hole = gearHole(gear)!;
+    expect(hole).toEqual({ type: 'ellipse', from: [5, 5], to: [11, 11] });
+    const fill = keys(shapeFillCells(gear));
+    expect(fill).not.toContain('8,8');
+    expect(fill).toContain('8,5');
+    expect(keys(shapeCells(gear))).toContain('8,5');
+    expect(gearHole({ ...gear, hole: 0 })).toBeNull();
+    expect(keys(shapeFillCells({ ...gear, hole: 0 }))).toContain('8,8');
+    // An even centered stroke's fill keeps the hole open too.
+    expect(keys(vectorFillCells({ shape: gear, stroke: 1, fill: 2, weight: 2 }))).not.toContain('8,8');
+    // Inner strokes go into the gear, around its hole as well.
+    const inner = keys(vectorStrokeCells({ shape: gear, stroke: 1, fill: 0, weight: 2, align: 'inner' }));
+    expect(inner).toContain('8,4');
+    expect(inner).not.toContain('8,6');
+    expect(shapePathData(gear, (point) => point).match(/M/g)).toHaveLength(2);
+  });
+
+  it('keep their settings when moved, copied or put in another box', () => {
+    const star: VectorShape = { type: 'star', from: [0, 0], to: [8, 8], points: 6, inner: 40, rotation: 30 };
+    expect(translateShape(star, 2, 1)).toEqual({ ...star, from: [2, 1], to: [10, 9] });
+    expect(cloneShape(star)).toEqual(star);
+    expect(withBox(star, [1, 1], [5, 5])).toEqual({ ...star, from: [1, 1], to: [5, 5] });
+  });
+
+  it('know their own proportions, and where their middle is', () => {
+    expect(shapeAspect({ type: 'polygon', from: [0, 0], to: [1, 1], sides: 4 })).toBeCloseTo(1);
+    expect(shapeAspect({ type: 'polygon', from: [0, 0], to: [1, 1], sides: 3 })).toBeCloseTo(Math.sqrt(3) / 1.5);
+    const triangle: VectorParametric = { type: 'polygon', from: [0, 0], to: [8, 6], sides: 3 };
+    const { center, scale } = shapeFrame(triangle);
+    expect(center[0]).toBeCloseTo(4);
+    expect(center[1]).toBeCloseTo(4);
+    expect(scale[1]).toBeCloseTo(4);
+    expect(placeShape(triangle, center, scale)).toEqual(triangle);
   });
 });

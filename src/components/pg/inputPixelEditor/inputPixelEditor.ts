@@ -47,6 +47,7 @@ import {
 import {
   MAX_VECTOR_RADIUS,
   Vector,
+  VectorBox,
   VectorPath,
   VectorPoint,
   VectorShape,
@@ -59,21 +60,27 @@ import {
   moveNode,
   moveNodes,
   nearestOnPath,
+  isParametricShape,
   normalizeShape,
+  normalizeShapeOptions,
   normalizeVector,
   renderVector,
   reversePath,
   removeNode,
   removeNodes,
+  shapeAspect,
   shapePathData,
   snapAnchor,
   snapHandle,
   snapVectorAngle,
   toggleSmooth,
+  toolShape,
   translateShape,
   vectorAlign,
   vectorBounds,
   vectorNudge,
+  withBox,
+  VectorShapeOptions,
 } from './utils/vector';
 import {
   Reference,
@@ -174,7 +181,7 @@ type FillDrag = {
 };
 
 // Vector tools, see inputModeVectorPen() and the others.
-type VectorTool = 'pen' | 'line' | 'rectangle' | 'ellipse';
+type VectorTool = 'pen' | 'line' | VectorBox['type'];
 
 // A shape a vector tool is drawing, not yet a layer.
 type VectorDraft = {
@@ -202,6 +209,9 @@ type VectorDrag = {
   to?: VectorPoint;
   startClient?: VectorPoint;
   click?: { color: number; index: number | null } | null;
+  // Anchor only: a click (no drag) on this open path end draws on from it
+  // with the pen, see #continuePath().
+  penEnd?: boolean;
   // Put back by Escape.
   before: VectorShape;
   moved: boolean;
@@ -558,9 +568,9 @@ export default class PgInputPixelEditor extends HTMLElement {
   // Anchors picked in the edited path, the last picked last, see
   // getVectorNodes().
   #vectorNodes: number[] = [];
-  // Corner radius of the rectangles the rectangle tool draws, see
-  // setVectorRadius().
-  #vectorRadius = 0;
+  // What the shape tools draw with, ex: a rectangle's corner radius, a
+  // star's points, see setVectorOptions().
+  #vectorOptions: VectorShapeOptions = normalizeShapeOptions(null);
   // Shape a vector tool is drawing.
   #vectorDraft: VectorDraft | null = null;
   #vectorDrag: VectorDrag | null = null;
@@ -3190,11 +3200,25 @@ export default class PgInputPixelEditor extends HTMLElement {
    * draws from now on; 0 for square corners.
    */
   setVectorRadius(radius: number) {
-    this.#vectorRadius = Number.isFinite(radius) ? Math.max(0, Math.min(MAX_VECTOR_RADIUS, Math.round(radius))) : 0;
+    this.#vectorOptions.radius = Number.isFinite(radius) ? Math.max(0, Math.min(MAX_VECTOR_RADIUS, Math.round(radius))) : 0;
   }
 
   getVectorRadius() {
-    return this.#vectorRadius;
+    return this.#vectorOptions.radius;
+  }
+
+  /**
+   * What the shape tools draw from now on, ex: `{ points: 6 }`: a
+   * rectangle's corner `radius`, a polygon's `sides`, a star's `points`
+   * and `inner` radius (percent of its points'), a gear's `teeth`, their
+   * `depth` and its `hole` (percent of its radius). Others are kept.
+   */
+  setVectorOptions(options: Partial<VectorShapeOptions>) {
+    this.#vectorOptions = normalizeShapeOptions({ ...this.#vectorOptions, ...options });
+  }
+
+  getVectorOptions(): VectorShapeOptions {
+    return { ...this.#vectorOptions };
   }
 
   /**
@@ -3211,6 +3235,9 @@ export default class PgInputPixelEditor extends HTMLElement {
       case InputMode.VectorLine: return 'line';
       case InputMode.VectorRectangle: return 'rectangle';
       case InputMode.VectorEllipse: return 'ellipse';
+      case InputMode.VectorPolygon: return 'polygon';
+      case InputMode.VectorStar: return 'star';
+      case InputMode.VectorGear: return 'gear';
       default: return null;
     }
   }
@@ -3334,7 +3361,7 @@ export default class PgInputPixelEditor extends HTMLElement {
         target: null,
         shape: tool === 'line'
           ? { type: 'path', nodes: [{ point: anchor }, { point: [...anchor] }], closed: false }
-          : { type: tool, from: anchor, to: [...anchor], ...this.#radiusOf(tool) },
+          : toolShape(tool, anchor, anchor, this.#vectorOptions),
       };
       this.#startVectorDrag(event, 'draw', point, -1, this.#vectorDraft.shape);
       this.#previewVectorDraft();
@@ -3538,10 +3565,39 @@ export default class PgInputPixelEditor extends HTMLElement {
       } else {
         this.#vectorNodes = [index];
       }
+      this.#startVectorDrag(event, kind, point, index, shape);
+      // The cursor on an open path's end: a click draws on with the pen.
+      const modifier = event.shiftKey || event.ctrlKey || event.metaKey;
+      if (this.#inputMode === InputMode.Cursor && !shape.closed && end && !modifier) {
+        this.#vectorDrag!.penEnd = true;
+      }
+      this.#renderVectorEdit();
+      return;
     }
     this.#startVectorDrag(event, kind, point, index, shape);
     this.#renderVectorEdit();
   };
+
+  /**
+   * Draw on from the edited open path's first or last anchor with the pen:
+   * the editor takes the pen tool and `inputmodechange` tells the host,
+   * which should pick its pen tool too (calling inputModeVectorPen()
+   * keeps the path being drawn).
+   */
+  #continuePath(index: number) {
+    const layer = this.#vectorLayer;
+    const shape = layer?.vector?.shape;
+    if (!layer || !shape || shape.type !== 'path' || shape.closed) { return; }
+    this.#setInputMode(InputMode.VectorPen);
+    this.#vectorDraft = {
+      tool: 'pen',
+      target: layer,
+      shape: index === 0 ? reversePath(shape) : cloneShape(shape),
+    };
+    this.#vectorNodes = [];
+    this.#previewVectorDraft();
+    this.dispatchEvent(new CustomEvent('inputmodechange', { detail: { mode: 'vectorPen' } }));
+  }
 
   #startVectorDrag(event: PointerEvent, kind: VectorDrag['kind'], start: VectorPoint, index: number, shape: VectorShape) {
     this.#clearHover();
@@ -3593,20 +3649,10 @@ export default class PgInputPixelEditor extends HTMLElement {
   };
 
   /**
-   * A rectangle's corner radius to keep, as `{ radius }`: a shape's own, or
-   * for the rectangle tool the one set with setVectorRadius(). Else none.
-   */
-  #radiusOf(source: VectorShape | VectorTool): { radius?: number } {
-    if (source === 'rectangle') {
-      return this.#vectorRadius ? { radius: this.#vectorRadius } : {};
-    }
-    return typeof source === 'object' && source.type === 'rectangle' && source.radius ? { radius: source.radius } : {};
-  }
-
-  /**
    * The shape as a drag leaves it with the pointer at `point`: Shift locks
    * lines and handles to the angles pixel art draws cleanly, rectangles
-   * and ellipses to squares and circles; Alt draws or resizes them from
+   * and ellipses to squares and circles, polygons, stars and gears to
+   * their own proportions (not stretched); Alt draws or resizes them from
    * the center.
    */
   #draggedShape(drag: VectorDrag, point: VectorPoint, event: PointerEvent): VectorShape | null {
@@ -3618,21 +3664,17 @@ export default class PgInputPixelEditor extends HTMLElement {
           const to = this.#clampAnchor(event.shiftKey ? snapVectorAngle(from, point) : point);
           return { type: 'path', nodes: [{ point: [...from] }, { point: to }], closed: false };
         }
-        if (before.type !== 'rectangle' && before.type !== 'ellipse') { return null; }
         const origin = before.from;
         let [x, y] = this.#clampAnchor(point);
         if (event.shiftKey) {
-          const size = Math.max(Math.abs(x - origin[0]), Math.abs(y - origin[1]));
-          x = origin[0] + (x < origin[0] ? -size : size);
-          y = origin[1] + (y < origin[1] ? -size : size);
+          // Wide for its height as the shape is, ex: 1 for a square.
+          const aspect = isParametricShape(before) ? shapeAspect(before) : 1;
+          const scale = Math.max(Math.abs(x - origin[0]) / aspect, Math.abs(y - origin[1]));
+          x = origin[0] + (x < origin[0] ? -1 : 1) * Math.round(scale * aspect);
+          y = origin[1] + (y < origin[1] ? -1 : 1) * Math.round(scale);
         }
         const from: VectorPoint = event.altKey ? [2 * origin[0] - x, 2 * origin[1] - y] : [...origin];
-        return {
-          type: before.type,
-          from: this.#clampAnchor(from),
-          to: this.#clampAnchor([x, y]),
-          ...this.#radiusOf(before),
-        };
+        return withBox(before, this.#clampAnchor(from), this.#clampAnchor([x, y]));
       }
       case 'move': {
         let dx = Math.round(point[0] - drag.start[0]);
@@ -3702,12 +3744,11 @@ export default class PgInputPixelEditor extends HTMLElement {
           if (sideY < 0) { maxY = 2 * centerY - y; }
           if (sideY > 0) { minY = 2 * centerY - y; }
         }
-        return {
-          type: before.type,
-          from: this.#clampAnchor([Math.min(minX, maxX), Math.min(minY, maxY)]),
-          to: this.#clampAnchor([Math.max(minX, maxX), Math.max(minY, maxY)]),
-          ...this.#radiusOf(before),
-        };
+        return withBox(
+          before,
+          this.#clampAnchor([Math.min(minX, maxX), Math.min(minY, maxY)]),
+          this.#clampAnchor([Math.max(minX, maxX), Math.max(minY, maxY)]),
+        );
       }
       case 'penNode':
       case 'penClose': {
@@ -3819,6 +3860,10 @@ export default class PgInputPixelEditor extends HTMLElement {
       layer.vector.shape = drag.before;
       this.#renderVector(index);
     }
+    if (drag.kind === 'anchor' && drag.penEnd && !cancel && !drag.moved) {
+      this.#continuePath(drag.index);
+      return;
+    }
     this.#renderVectorEdit();
     if (!cancel && drag.moved) {
       this.#dispatchVectorChange(index);
@@ -3856,7 +3901,15 @@ export default class PgInputPixelEditor extends HTMLElement {
       this.#renderVectorEdit();
       return;
     }
-    const names: Record<VectorTool, string> = { pen: 'Path', line: 'Line', rectangle: 'Rectangle', ellipse: 'Ellipse' };
+    const names: Record<VectorTool, string> = {
+      pen: 'Path',
+      line: 'Line',
+      rectangle: 'Rectangle',
+      ellipse: 'Ellipse',
+      polygon: 'Polygon',
+      star: 'Star',
+      gear: 'Gear',
+    };
     const vector: Vector = { shape, stroke: this.#color, fill: 0 };
     const add = new CustomEvent('vectoradd', {
       cancelable: true,
@@ -4098,7 +4151,8 @@ export default class PgInputPixelEditor extends HTMLElement {
         const maxX = Math.max(shape.from[0], shape.to[0]);
         const minY = Math.min(shape.from[1], shape.to[1]);
         const maxY = Math.max(shape.from[1], shape.to[1]);
-        if (shape.type === 'ellipse') {
+        // Shapes not reaching their box's corners show it.
+        if (shape.type !== 'rectangle') {
           outline({ type: 'rectangle', from: [minX, minY], to: [maxX, maxY] }, 'bounds');
         }
         BOX_HANDLES.forEach(([sideX, sideY], index) => {
@@ -5277,6 +5331,32 @@ export default class PgInputPixelEditor extends HTMLElement {
    */
   inputModeVectorEllipse() {
     this.#setInputMode(InputMode.VectorEllipse);
+  }
+
+  /**
+   * Drag a polygon, Shift for its own proportions, Alt from its center. Draws with
+   * the sides set with setVectorOptions(). Dispatches `vectoradd`.
+   */
+  inputModeVectorPolygon() {
+    this.#setInputMode(InputMode.VectorPolygon);
+  }
+
+  /**
+   * Drag a star, Shift for its own proportions, Alt from its center. Draws with
+   * the points and inner radius set with setVectorOptions(). Dispatches
+   * `vectoradd`.
+   */
+  inputModeVectorStar() {
+    this.#setInputMode(InputMode.VectorStar);
+  }
+
+  /**
+   * Drag a gear, Shift for its own proportions, Alt from its center. Draws with the
+   * teeth, depth and hole set with setVectorOptions(). Dispatches
+   * `vectoradd`.
+   */
+  inputModeVectorGear() {
+    this.#setInputMode(InputMode.VectorGear);
   }
 
   /**

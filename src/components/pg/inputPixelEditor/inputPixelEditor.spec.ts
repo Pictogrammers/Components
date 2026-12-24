@@ -98,18 +98,45 @@ describe('pg-input-pixel-editor vector anchors', () => {
   }
 
   it('picks more anchors with Shift or Ctrl, and unpicks them', () => {
-    press(0);
-    expect(component.getVectorNodes()).toEqual([0]);
-    press(2, { shiftKey: true });
+    press(2);
+    expect(component.getVectorNodes()).toEqual([2]);
+    press(3, { shiftKey: true });
     press(1, { ctrlKey: true });
-    expect(component.getVectorNodes()).toEqual([0, 2, 1]);
+    expect(component.getVectorNodes()).toEqual([2, 3, 1]);
     expect(component.getVectorNode()).toBe(1);
     expect(component.$vector.querySelectorAll('rect.anchor.picked')).toHaveLength(3);
     press(2, { metaKey: true });
-    expect(component.getVectorNodes()).toEqual([0, 1]);
+    expect(component.getVectorNodes()).toEqual([3, 1]);
     // A click alone picks just the one.
+    press(2);
+    expect(component.getVectorNodes()).toEqual([2]);
+  });
+
+  it('draws on from an open path\'s end with the pen when it is clicked', () => {
+    const modes: string[] = [];
+    component.addEventListener('inputmodechange', (e: any) => modes.push(e.detail.mode));
+    // Dragged: moved, the cursor kept.
+    press(3, {}, [1, 6]);
+    expect(points()).toEqual([[1, 1], [5, 1], [5, 5], [1, 6]]);
+    expect(modes).toEqual([]);
+    // Shift: picked.
+    press(3, { shiftKey: true });
+    expect(modes).toEqual([]);
+    // Clicked: the pen, the next click adding an anchor after it.
     press(3);
-    expect(component.getVectorNodes()).toEqual([3]);
+    expect(modes).toEqual(['vectorPen']);
+    expect(component.getVectorNodes()).toEqual([]);
+    marquee([1, 8], [1, 8]);
+    component.finishVectorPath();
+    expect(points()).toEqual([[1, 1], [5, 1], [5, 5], [1, 6], [1, 8]]);
+    expect(component.getVectorEditing()).toBe(layer);
+  });
+
+  it('draws on from the first anchor too, the path then running from its other end', () => {
+    press(0);
+    marquee([1, 0], [1, 0]);
+    component.finishVectorPath();
+    expect(points()).toEqual([[1, 5], [5, 5], [5, 1], [1, 1], [1, 0]]);
   });
 
   it('nudges the picked anchors with the arrow keys, as far as all stay on', () => {
@@ -288,6 +315,84 @@ describe('pg-input-pixel-editor rounded rectangles', () => {
     component.inputModeVectorRectangle();
     drag(component.$canvas, [0, 8], [3, 9]);
     expect(added[1]).toEqual({ type: 'rectangle', from: [0, 8], to: [3, 9] });
+  });
+
+});
+
+describe('pg-input-pixel-editor polygons, stars and gears', () => {
+
+  let component: PgInputPixelEditor;
+
+  beforeAll(() => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(fakeContext);
+  });
+
+  afterAll(() => {
+    vi.restoreAllMocks();
+  });
+
+  beforeEach(async () => {
+    document.body.appendChild(document.createElement(PG_INPUT_PIXEL_EDITOR));
+    component = selectComponent<PgInputPixelEditor>(PG_INPUT_PIXEL_EDITOR);
+    await connected();
+    component.addLayer({ name: 'Layer 1', type: 'pixel' } as any);
+  });
+
+  afterEach(() => {
+    while (document.body.firstChild) {
+      document.body.removeChild(document.body.firstChild);
+    }
+  });
+
+  const client = (point: VectorPoint) => {
+    const total = component.size + component.gridSize;
+    return { clientX: point[0] * total + component.size / 2, clientY: point[1] * total + component.size / 2 };
+  };
+
+  function drag(target: Element, from: VectorPoint, to: VectorPoint, keys: { shiftKey?: boolean } = {}) {
+    target.dispatchEvent(new PointerEvent('pointerdown', {
+      ...client(from), button: 0, buttons: 1, bubbles: true, composed: true, ...keys,
+    }));
+    document.dispatchEvent(new PointerEvent('pointermove', { ...client(to), buttons: 1, bubbles: true, ...keys }));
+    document.dispatchEvent(new PointerEvent('pointerup', { ...client(to), bubbles: true, ...keys }));
+  }
+
+  it('draws each with the settings set, named for it', () => {
+    const added: any[] = [];
+    component.addEventListener('vectoradd', (e: any) => added.push(e.detail));
+    component.setVectorOptions({ sides: 5, points: 7, inner: 50, teeth: 10, depth: 30, hole: 0 });
+    expect(component.getVectorOptions()).toEqual({ radius: 0, sides: 5, points: 7, inner: 50, teeth: 10, depth: 30, hole: 0 });
+    component.inputModeVectorPolygon();
+    drag(component.$canvas, [0, 0], [6, 6]);
+    component.inputModeVectorStar();
+    drag(component.$canvas, [0, 0], [8, 8]);
+    component.inputModeVectorGear();
+    drag(component.$canvas, [1, 1], [9, 9]);
+    expect(added.map(({ name }) => name)).toEqual(['Polygon', 'Star', 'Gear']);
+    expect(added.map(({ vector }) => vector.shape)).toEqual([
+      { type: 'polygon', from: [0, 0], to: [6, 6], sides: 5 },
+      { type: 'star', from: [0, 0], to: [8, 8], points: 7, inner: 50 },
+      { type: 'gear', from: [1, 1], to: [9, 9], teeth: 10, depth: 30, hole: 0 },
+    ]);
+    // The radius stays for rectangles.
+    component.setVectorRadius(3);
+    expect(component.getVectorOptions().sides).toBe(5);
+  });
+
+  it('keeps a shape\'s own proportions with Shift, and its settings when resized', () => {
+    let shape: any = null;
+    component.addEventListener('vectoradd', (e: any) => { shape = e.detail.vector.shape; });
+    component.setVectorOptions({ sides: 3 });
+    component.inputModeVectorPolygon();
+    // A triangle is wider than tall: about 1.15 to 1.
+    drag(component.$canvas, [0, 0], [4, 7], { shiftKey: true });
+    expect(shape).toEqual({ type: 'polygon', from: [0, 0], to: [8, 7], sides: 3 });
+    const layer = component.getData().length - 1;
+    const corner = component.$vector.querySelector('[data-kind="box"][data-index="4"]')!;
+    drag(corner, [8, 7], [6, 5]);
+    expect(component.getLayerVector(layer)!.shape).toEqual({ type: 'polygon', from: [0, 0], to: [6, 5], sides: 3 });
+    // Its box is shown, as its corners don't reach it.
+    expect(component.$vector.querySelector('.bounds')).not.toBeNull();
   });
 
 });

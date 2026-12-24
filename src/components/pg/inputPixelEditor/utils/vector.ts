@@ -1,7 +1,9 @@
 /**
  * Vector shapes drawn as pixels, see renderVector(). Points are in pixels
- * with whole numbers on pixel centers: anchors (and a rectangle's or an
- * ellipse's corners) sit on a pixel, curve handles on a quarter pixel.
+ * with whole numbers on pixel centers: anchors (and a box shape's
+ * corners) sit on a pixel, curve handles on a quarter pixel. Polygons,
+ * stars and gears keep their settings and are worked out from them, see
+ * shapeOutline().
  *
  * One pixel strokes are 8-connected, ex: a 2:1 line steps two pixels
  * across for each one down. Fills cover the stroke and every pixel it
@@ -44,14 +46,102 @@ export type VectorRectangle = {
   radius?: number;
 };
 export type VectorEllipse = { type: 'ellipse'; from: VectorPoint; to: VectorPoint };
+
+/**
+ * Polygons, stars and gears keep their settings, like a rectangle's
+ * radius: their outline is worked out from them, stretched to fill the
+ * box between `from` and `to` (see shapeOutline()). Turned `rotation`
+ * degrees clockwise (0, left out, points up), each is the same either side
+ * of the line from its middle through its first corner, point or tooth.
+ */
+export type VectorPolygon = {
+  type: 'polygon';
+  from: VectorPoint;
+  to: VectorPoint;
+  // Corners, 3 or more.
+  sides: number;
+  // Corner radius in pixels, left out for sharp corners, see shapeOutline().
+  radius?: number;
+  rotation?: number;
+};
+export type VectorStar = {
+  type: 'star';
+  from: VectorPoint;
+  to: VectorPoint;
+  // Points, 3 or more.
+  points: number;
+  // Inner corners' distance from the middle, percent of the points'.
+  inner: number;
+  // Corner radius in pixels (points and inner corners), left out for
+  // sharp corners, see shapeOutline().
+  radius?: number;
+  rotation?: number;
+};
+export type VectorGear = {
+  type: 'gear';
+  from: VectorPoint;
+  to: VectorPoint;
+  // Teeth, 3 or more.
+  teeth: number;
+  // How far teeth stand out, percent of the gear's radius.
+  depth: number;
+  // A round hole in the middle, its radius percent of the gear's; 0 none.
+  hole: number;
+  rotation?: number;
+};
 export type VectorPath = { type: 'path'; nodes: VectorNode[]; closed: boolean };
 
 /**
- * A rectangle (its corners square or rounded) or ellipse between two
- * corner pixels (included), or a path through its nodes. A line is a path
- * of two.
+ * Shapes kept as their settings, see VectorPolygon.
  */
-export type VectorShape = VectorRectangle | VectorEllipse | VectorPath;
+export type VectorParametric = VectorPolygon | VectorStar | VectorGear;
+
+/**
+ * Shapes drawn in the box between two corner pixels (included).
+ */
+export type VectorBox = VectorRectangle | VectorEllipse | VectorParametric;
+
+/**
+ * A rectangle (its corners square or rounded), ellipse, polygon, star or
+ * gear between two corner pixels (included), or a path through its nodes.
+ * A line is a path of two.
+ */
+export type VectorShape = VectorBox | VectorPath;
+
+/**
+ * Settings the shape tools draw with, see toolShape(): a rectangle's,
+ * polygon's or star's corner radius, a polygon's sides, a star's points and inner radius, a
+ * gear's teeth, their depth and its hole.
+ */
+export type VectorShapeOptions = {
+  radius: number;
+  sides: number;
+  points: number;
+  inner: number;
+  teeth: number;
+  depth: number;
+  hole: number;
+};
+
+export const DEFAULT_VECTOR_OPTIONS: VectorShapeOptions = {
+  radius: 0,
+  sides: 6,
+  points: 5,
+  inner: 38,
+  teeth: 8,
+  depth: 25,
+  hole: 35,
+};
+
+// Smallest and largest setting kept, see normalizeShapeOptions().
+export const VECTOR_OPTION_LIMITS: Record<Exclude<keyof VectorShapeOptions, 'radius'>, [number, number]> = {
+  sides: [3, 64],
+  points: [3, 64],
+  inner: [1, 100],
+  teeth: [3, 64],
+  depth: [1, 90],
+  hole: [0, 90],
+};
 
 /**
  * Where a closed shape's stroke lies: centered on its outline, inside it
@@ -150,6 +240,14 @@ export function normalizeShape(value: unknown): VectorShape {
         : { type: input.type, from, to };
     }
   }
+  if (input?.type === 'polygon' || input?.type === 'star' || input?.type === 'gear') {
+    const from = toPoint(input.from, snapAnchor);
+    const to = toPoint(input.to, snapAnchor);
+    if (from && to) {
+      const options = normalizeShapeOptions(input as Partial<VectorShapeOptions>);
+      return toolShape(input.type, from, to, options, (input as { rotation?: unknown }).rotation);
+    }
+  }
   if (input?.type === 'path' && Array.isArray(input.nodes)) {
     const nodes = input.nodes
       .map(normalizeNode)
@@ -174,9 +272,100 @@ export function normalizeVector(value: Partial<Vector> | null | undefined): Vect
   };
 }
 
+/**
+ * Shape tool settings with defaults for what is missing or invalid, each
+ * a whole number in its range (see VECTOR_OPTION_LIMITS).
+ */
+export function normalizeShapeOptions(value: Partial<VectorShapeOptions> | null | undefined): VectorShapeOptions {
+  const options = { ...DEFAULT_VECTOR_OPTIONS };
+  const radius = value?.radius;
+  if (isNumber(radius)) {
+    options.radius = Math.max(0, Math.min(MAX_VECTOR_RADIUS, Math.round(radius)));
+  }
+  (Object.keys(VECTOR_OPTION_LIMITS) as (keyof typeof VECTOR_OPTION_LIMITS)[]).forEach((name) => {
+    const input = value?.[name];
+    const [min, max] = VECTOR_OPTION_LIMITS[name];
+    if (isNumber(input)) {
+      options[name] = Math.max(min, Math.min(max, Math.round(input)));
+    }
+  });
+  return options;
+}
+
+/**
+ * Degrees from 0 up to 360, to a hundredth; 0 for anything invalid.
+ */
+export function normalizeRotation(value: unknown) {
+  if (!isNumber(value)) { return 0; }
+  const turn = Math.round((((value % 360) + 360) % 360) * 100) / 100;
+  return turn >= 360 ? 0 : turn + 0;
+}
+
+/**
+ * The shape a shape tool draws between two corner pixels with `options`,
+ * ex: a star with its points and inner radius. A corner radius is left
+ * out when 0, a turn (`rotation` degrees) when none.
+ */
+export function toolShape(
+  type: VectorBox['type'],
+  from: VectorPoint,
+  to: VectorPoint,
+  options: Partial<VectorShapeOptions> = {},
+  rotation: unknown = 0,
+): VectorBox {
+  const settings = normalizeShapeOptions(options);
+  const corners = { from: [...from] as VectorPoint, to: [...to] as VectorPoint };
+  const turn = normalizeRotation(rotation);
+  const turned = turn ? { rotation: turn } : {};
+  const rounded = settings.radius ? { radius: settings.radius } : {};
+  switch (type) {
+    case 'rectangle':
+      return settings.radius ? { type, ...corners, radius: settings.radius } : { type, ...corners };
+    case 'ellipse':
+      return { type, ...corners };
+    case 'polygon':
+      return { type, ...corners, sides: settings.sides, ...rounded, ...turned };
+    case 'star':
+      return { type, ...corners, points: settings.points, inner: settings.inner, ...rounded, ...turned };
+    case 'gear':
+      return { type, ...corners, teeth: settings.teeth, depth: settings.depth, hole: settings.hole, ...turned };
+  }
+}
+
+/**
+ * A box shape's settings as tool settings, ex: a star's points, others
+ * left at their defaults.
+ */
+export function shapeOptions(shape: VectorShape): Partial<VectorShapeOptions> {
+  switch (shape.type) {
+    case 'rectangle': return { radius: shape.radius ?? 0 };
+    case 'polygon': return { sides: shape.sides, radius: shape.radius ?? 0 };
+    case 'star': return { points: shape.points, inner: shape.inner, radius: shape.radius ?? 0 };
+    case 'gear': return { teeth: shape.teeth, depth: shape.depth, hole: shape.hole };
+    default: return {};
+  }
+}
+
+/**
+ * A box shape between other corner pixels, its settings (and turn) kept.
+ */
+export function withBox<T extends VectorBox>(shape: T, from: VectorPoint, to: VectorPoint): T {
+  return { ...shape, from: [...from], to: [...to] };
+}
+
+/**
+ * Whether a shape is kept as its settings: a polygon, star or gear.
+ */
+export function isParametricShape(shape: VectorShape): shape is VectorParametric {
+  return shape.type === 'polygon' || shape.type === 'star' || shape.type === 'gear';
+}
+
 export function cloneShape(shape: VectorShape): VectorShape {
   if (shape.type === 'rectangle' && shape.radius) {
     return { type: 'rectangle', from: [...shape.from], to: [...shape.to], radius: shape.radius };
+  }
+  if (isParametricShape(shape)) {
+    return withBox(shape, shape.from, shape.to);
   }
   if (shape.type !== 'path') {
     return { type: shape.type, from: [...shape.from], to: [...shape.to] };
@@ -281,6 +470,236 @@ export function rectanglePath(shape: VectorRectangle): VectorPath {
     merged.push(node);
   });
   return { type: 'path', nodes: merged, closed: true };
+}
+
+// A gear tooth's half width at its root and at its tip, per tooth spacing.
+const GEAR_ROOT_HALF = 0.25;
+const GEAR_TIP_HALF = 0.15;
+// A gear's hole is drawn no larger than this, per its root radius.
+const GEAR_HOLE_MAX = 0.8;
+
+// A point `radius` from the middle, `degrees` clockwise from up (y down).
+function polar(degrees: number, radius: number): VectorPoint {
+  const radians = (degrees * Math.PI) / 180;
+  return [Math.sin(radians) * radius, -Math.cos(radians) * radius];
+}
+
+/**
+ * A polygon's, star's or gear's corners around a middle at 0, 0, its
+ * points (or teeth) 1 away, turned `rotation` degrees clockwise.
+ */
+function unitOutline(shape: VectorParametric, rotation = shape.rotation ?? 0): VectorPoint[] {
+  const points: VectorPoint[] = [];
+  if (shape.type === 'polygon') {
+    for (let i = 0; i < shape.sides; i++) {
+      points.push(polar(rotation + (360 * i) / shape.sides, 1));
+    }
+  } else if (shape.type === 'star') {
+    const inner = shape.inner / 100;
+    for (let i = 0; i < shape.points * 2; i++) {
+      points.push(polar(rotation + (180 * i) / shape.points, i % 2 ? inner : 1));
+    }
+  } else {
+    const pitch = 360 / shape.teeth;
+    const root = 1 - shape.depth / 100;
+    for (let i = 0; i < shape.teeth; i++) {
+      const middle = rotation + pitch * i;
+      points.push(
+        polar(middle - pitch * GEAR_ROOT_HALF, root),
+        polar(middle - pitch * GEAR_TIP_HALF, 1),
+        polar(middle + pitch * GEAR_TIP_HALF, 1),
+        polar(middle + pitch * GEAR_ROOT_HALF, root),
+      );
+    }
+  }
+  return points;
+}
+
+function pointBounds(points: VectorPoint[]) {
+  return {
+    minX: Math.min(...points.map(([x]) => x)),
+    maxX: Math.max(...points.map(([x]) => x)),
+    minY: Math.min(...points.map(([, y]) => y)),
+    maxY: Math.max(...points.map(([, y]) => y)),
+  };
+}
+
+function boxOf(shape: VectorBox) {
+  return {
+    minX: Math.min(shape.from[0], shape.to[0]),
+    maxX: Math.max(shape.from[0], shape.to[0]),
+    minY: Math.min(shape.from[1], shape.to[1]),
+    maxY: Math.max(shape.from[1], shape.to[1]),
+  };
+}
+
+/**
+ * How wide a polygon, star or gear is for its height when not stretched,
+ * as turned. Shift keeps this while drawing.
+ */
+export function shapeAspect(shape: VectorParametric, rotation = shape.rotation ?? 0) {
+  const bounds = pointBounds(unitOutline(shape, rotation));
+  const height = bounds.maxY - bounds.minY;
+  return height > EPSILON ? (bounds.maxX - bounds.minX) / height : 1;
+}
+
+/**
+ * Where a polygon's, star's or gear's middle is and how far it is
+ * stretched across and down (pixels per unit, see unitOutline()) to fill
+ * its box.
+ */
+export function shapeFrame(shape: VectorParametric): { center: VectorPoint; scale: VectorPoint } {
+  const unit = pointBounds(unitOutline(shape));
+  const box = boxOf(shape);
+  const scaleX = unit.maxX - unit.minX > EPSILON ? (box.maxX - box.minX) / (unit.maxX - unit.minX) : 0;
+  const scaleY = unit.maxY - unit.minY > EPSILON ? (box.maxY - box.minY) / (unit.maxY - unit.minY) : 0;
+  return {
+    center: [box.minX - unit.minX * scaleX, box.minY - unit.minY * scaleY],
+    scale: [scaleX, scaleY],
+  };
+}
+
+/**
+ * A polygon, star or gear with its box set from where its middle goes
+ * and how far it is stretched (see shapeFrame()), as turned now. Corners
+ * on the nearest pixels.
+ */
+export function placeShape<T extends VectorParametric>(shape: T, center: VectorPoint, scale: VectorPoint): T {
+  const unit = pointBounds(unitOutline(shape));
+  const from: VectorPoint = [snapAnchor(center[0] + unit.minX * scale[0]), snapAnchor(center[1] + unit.minY * scale[1])];
+  const to: VectorPoint = [snapAnchor(center[0] + unit.maxX * scale[0]), snapAnchor(center[1] + unit.maxY * scale[1])];
+  return withBox(shape, from, [Math.max(from[0], to[0]), Math.max(from[1], to[1])]);
+}
+
+// Nearest whole number, halves away from `center`, so shapes the same
+// either side of their middle stay so on pixels.
+function roundFrom(value: number, center: number) {
+  const exact = +value.toFixed(6);
+  return (exact >= center ? Math.round(exact) : -Math.round(-exact)) + 0;
+}
+
+/**
+ * A polygon's, star's or gear's outline as a closed path of straight
+ * lines, its corners on the pixels nearest where they fall in its box.
+ * Corners landing on the same pixel are one anchor. A gear's hole is
+ * apart, see gearHole().
+ *
+ * A polygon's or star's corner radius rounds each corner (a star's inner
+ * ones too): a circle's arc of that radius (one cubic curve) touching both
+ * sides, see roundCorners().
+ */
+export function shapeOutline(shape: VectorParametric): VectorPath {
+  const sharp = sharpOutline(shape);
+  const radius = shape.type === 'gear' ? 0 : shape.radius ?? 0;
+  if (radius <= 0 || sharp.nodes.length < 3) { return sharp; }
+  const box = boxOf(shape);
+  return roundCorners(sharp, radius, [(box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2]);
+}
+
+/**
+ * A closed path of straight lines with each corner cut to a circle's arc
+ * of `radius` touching both its sides: an anchor where it meets each side
+ * (on the pixel nearest, halves away from `middle`), a cubic curve between
+ * them. On short sides the arcs are smaller, meeting halfway at most, where
+ * their anchors are one (smooth). Corners too flat to round stay.
+ */
+function roundCorners(path: VectorPath, radius: number, middle: VectorPoint): VectorPath {
+  const corners = path.nodes.map(({ point }) => point);
+  const count = corners.length;
+  const place = (point: VectorPoint): VectorPoint => [roundFrom(point[0], middle[0]), roundFrom(point[1], middle[1])];
+  const nodes: VectorNode[] = [];
+  const push = (node: VectorNode) => {
+    const last = nodes[nodes.length - 1];
+    if (last && samePoint(last.point, node.point)) {
+      // Arcs meeting halfway: one smooth anchor with both handles.
+      if (node.out) { last.out = node.out; }
+      if (last.in && last.out) { last.smooth = true; }
+      return;
+    }
+    nodes.push(node);
+  };
+  corners.forEach((corner, i) => {
+    const before = corners[(i + count - 1) % count];
+    const after = corners[(i + 1) % count];
+    const lengthBefore = distance(corner, before);
+    const lengthAfter = distance(corner, after);
+    const u = unit(before[0] - corner[0], before[1] - corner[1]);
+    const v = unit(after[0] - corner[0], after[1] - corner[1]);
+    if (!u || !v) {
+      push({ point: [...corner] });
+      return;
+    }
+    // Angle inside the corner, near 180 degrees when it's almost flat.
+    const angle = Math.acos(Math.max(-1, Math.min(1, u[0] * v[0] + u[1] * v[1])));
+    const half = Math.tan(angle / 2);
+    if (angle > Math.PI - 1e-3 || half < EPSILON) {
+      push({ point: [...corner] });
+      return;
+    }
+    // How far along each side the arc starts, at most halfway.
+    const along = Math.min(radius / half, lengthBefore / 2, lengthAfter / 2);
+    const start = place([corner[0] + u[0] * along, corner[1] + u[1] * along]);
+    const end = place([corner[0] + v[0] * along, corner[1] + v[1] * along]);
+    if (samePoint(start, corner) || samePoint(end, corner) || samePoint(start, end)) {
+      push({ point: [...corner] });
+      return;
+    }
+    // A circle's arc as one cubic curve: handles 4/3 tan(sweep / 4) of the
+    // radius it draws, along the sides toward the corner.
+    const sweep = Math.PI - angle;
+    const handle = (4 / 3) * Math.tan(sweep / 4) * along * half;
+    push({ point: start, out: [snapHandle(start[0] - u[0] * handle), snapHandle(start[1] - u[1] * handle)] });
+    push({ point: end, in: [snapHandle(end[0] - v[0] * handle), snapHandle(end[1] - v[1] * handle)] });
+  });
+  // The last arc meeting the first.
+  while (nodes.length > 1 && samePoint(nodes[0].point, nodes[nodes.length - 1].point)) {
+    const last = nodes.pop()!;
+    if (last.in) { nodes[0].in = last.in; }
+    if (nodes[0].in && nodes[0].out) { nodes[0].smooth = true; }
+  }
+  return { type: 'path', nodes, closed: nodes.length > 1 };
+}
+
+/**
+ * A polygon's, star's or gear's corners as a closed path of straight
+ * lines, see shapeOutline().
+ */
+function sharpOutline(shape: VectorParametric): VectorPath {
+  const { center, scale } = shapeFrame(shape);
+  const box = boxOf(shape);
+  const middleX = (box.minX + box.maxX) / 2;
+  const middleY = (box.minY + box.maxY) / 2;
+  const nodes: VectorNode[] = [];
+  unitOutline(shape).forEach(([x, y]) => {
+    const point: VectorPoint = [
+      Math.max(box.minX, Math.min(box.maxX, roundFrom(center[0] + x * scale[0], middleX))),
+      Math.max(box.minY, Math.min(box.maxY, roundFrom(center[1] + y * scale[1], middleY))),
+    ];
+    const last = nodes[nodes.length - 1];
+    if (!last || !samePoint(last.point, point)) {
+      nodes.push({ point });
+    }
+  });
+  while (nodes.length > 1 && samePoint(nodes[0].point, nodes[nodes.length - 1].point)) {
+    nodes.pop();
+  }
+  return { type: 'path', nodes, closed: nodes.length > 1 };
+}
+
+/**
+ * A gear's hole: an ellipse around its middle, null for none. No larger
+ * than most of the gear inside its teeth.
+ */
+export function gearHole(shape: VectorShape): VectorEllipse | null {
+  if (shape.type !== 'gear' || shape.hole <= 0) { return null; }
+  const radius = Math.min(shape.hole / 100, (1 - shape.depth / 100) * GEAR_HOLE_MAX);
+  const { center, scale } = shapeFrame(shape);
+  const [cx, cy] = center;
+  return {
+    type: 'ellipse',
+    from: [roundFrom(cx - radius * scale[0], cx), roundFrom(cy - radius * scale[1], cy)],
+    to: [roundFrom(cx + radius * scale[0], cx), roundFrom(cy + radius * scale[1], cy)],
+  };
 }
 
 /**
@@ -403,6 +822,46 @@ function lineCells(from: VectorPoint, to: VectorPoint): Cell[] {
 }
 
 /**
+ * A straight line's pixels from `from` to `to` (both on pixels), one in
+ * each column (or row, when steeper) at the nearest pixel to the line.
+ * Exactly halfway between two, the one nearer `middle`; on the middle,
+ * the one toward the end farther from it the other way (else the lower
+ * right one). Flipped or turned a quarter about the middle, a line draws
+ * the same pixels flipped or turned.
+ */
+function symmetricLineCells(from: VectorPoint, to: VectorPoint, middle: VectorPoint): Cell[] {
+  const [x0, y0] = from;
+  const [x1, y1] = to;
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const steps = Math.max(Math.abs(dx), Math.abs(dy));
+  if (steps === 0) { return [{ x: x0, y: y0 }]; }
+  // Nearest whole number on an axis (0 across, 1 down), halves toward the
+  // middle.
+  const nearest = (value: number, axis: 0 | 1) => {
+    const exact = +value.toFixed(9);
+    const floor = Math.floor(exact);
+    if (exact - floor !== 0.5) { return Math.round(exact); }
+    let toward = middle[axis];
+    if (exact === toward) {
+      // On the middle: toward the end farther from it the other way.
+      const other = axis === 0 ? 1 : 0;
+      const gap = Math.abs(from[other] - middle[other]) - Math.abs(to[other] - middle[other]);
+      toward = gap > 0 ? from[axis] : gap < 0 ? to[axis] : Infinity;
+    }
+    return toward < exact ? floor : floor + 1;
+  };
+  const cells: Cell[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    cells.push(Math.abs(dx) >= Math.abs(dy)
+      ? { x: x0 + Math.sign(dx) * i, y: nearest(y0 + dy * t, 1) + 0 }
+      : { x: nearest(x0 + dx * t, 0) + 0, y: y0 + Math.sign(dy) * i });
+  }
+  return cells;
+}
+
+/**
  * Nearest pixel to a curve point. Exactly halfway between two (where a
  * curve only touches the middle, ex: its top at y = 1.5), it stays on the
  * pixel the curve came from, so a curve's peak doesn't grow a one pixel
@@ -457,8 +916,13 @@ function curveCells(segment: Segment): ChainCell[] {
  * anchor's. When Ls overlap (a stair step, either pixel could go) the one
  * farther from the true curve goes, so the result doesn't depend on which
  * way the path runs and mirrored curves draw mirrored.
+ *
+ * With a `middle` (a polygon's, star's or gear's), a straight segment
+ * passing exactly between two pixels takes the one nearer it, so shapes
+ * the same either side of it draw so, see symmetricLineCells(). Else
+ * lines are drawn as the pixel line tool draws them, from their left end.
  */
-export function pathCells(shape: VectorPath): Cell[] {
+export function pathCells(shape: VectorPath, middle?: VectorPoint): Cell[] {
   const { nodes } = shape;
   if (nodes.length === 0) { return []; }
   if (nodes.length === 1) {
@@ -484,8 +948,9 @@ export function pathCells(shape: VectorPath): Cell[] {
     chain.push({ ...cell });
   };
   pathSegments(shape).forEach((segment) => {
+    const line = middle ? symmetricLineCells(segment[0], segment[3], middle) : null;
     const cells = isStraightSegment(segment)
-      ? lineCells(segment[0], segment[3]).map((cell) => ({ ...cell, gap: 0 }))
+      ? (line ?? lineCells(segment[0], segment[3])).map((cell) => ({ ...cell, gap: 0 }))
       : curveCells(segment);
     cells.forEach(add);
   });
@@ -530,7 +995,36 @@ export function shapeCells(shape: VectorShape): Cell[] {
     const [x1, y1] = shape.to;
     return getEllipseOutlinePixels(Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1));
   }
+  if (isParametricShape(shape)) {
+    const hole = gearHole(shape);
+    const outline = parametricCells(shape);
+    return hole ? mergeCells(outline, shapeCells(hole)) : outline;
+  }
   return pathCells(shape);
+}
+
+// A polygon's, star's or gear's outline pixels, a gear's hole left out:
+// see shapeOutline(), its lines even about its middle.
+function parametricCells(shape: VectorParametric): Cell[] {
+  const box = boxOf(shape);
+  return pathCells(shapeOutline(shape), [(box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2]);
+}
+
+// Cells of both, each once.
+function mergeCells(a: Cell[], b: Cell[]): Cell[] {
+  const seen = new Set(a.map(({ x, y }) => `${x},${y}`));
+  return [...a, ...b.filter(({ x, y }) => !seen.has(`${x},${y}`))];
+}
+
+// Cells of `cells` not in `remove`.
+function withoutCells(cells: Cell[], remove: Cell[]): Cell[] {
+  const gone = new Set(remove.map(({ x, y }) => `${x},${y}`));
+  return cells.filter(({ x, y }) => !gone.has(`${x},${y}`));
+}
+
+// The pixels an outline encloses, less the outline.
+function insideCells(outline: Cell[]): Cell[] {
+  return withoutCells(enclosedCells(outline), outline);
 }
 
 function cellBounds(cells: Cell[]): VectorBounds | null {
@@ -600,6 +1094,11 @@ export function shapeFillCells(shape: VectorShape): Cell[] {
   if (!isClosedShape(shape)) { return []; }
   if (shape.type === 'rectangle' && !isSquareRectangle(shape)) {
     return roundedRectangleFill(shape);
+  }
+  // A gear's hole cut out, its outline kept as the gear's is.
+  const hole = gearHole(shape);
+  if (hole && isParametricShape(shape)) {
+    return withoutCells(enclosedCells(parametricCells(shape)), insideCells(shapeCells(hole)));
   }
   return enclosedCells(shapeCells(shape));
 }
@@ -747,8 +1246,13 @@ const MITER_LIMIT = 4;
  * for an inner or outer stroke within the weight less half a pixel and on
  * its side of the one pixel outline, which is kept.
  */
-function bandStrokeCells(shape: VectorRectangle | VectorEllipse | VectorPath, weight: number, align: VectorAlign): Cell[] {
-  const outline = shapeCells(shape);
+function bandStrokeCells(
+  shape: VectorRectangle | VectorEllipse | VectorPath,
+  weight: number,
+  align: VectorAlign,
+  // Its one pixel outline, when not drawn as a path's, see parametricCells().
+  outline: Cell[] = shapeCells(shape),
+): Cell[] {
   const nudge = align === 'center' && weight % 2 === 0 ? 0.5 : 0;
   const reach = align === 'center' ? weight / 2 : weight - 0.5;
   const key = (x: number, y: number) => `${x},${y}`;
@@ -867,7 +1371,17 @@ export function vectorStrokeCells(vector: Vector): Cell[] {
   if (weight <= 1) { return shapeCells(shape); }
   const align = vectorAlign(vector);
   if (isSquareRectangle(shape)) { return rectangleStrokeCells(shape, weight, align); }
+  if (isParametricShape(shape)) {
+    const outline = bandStrokeCells(shapeOutline(shape), weight, align, parametricCells(shape));
+    const hole = gearHole(shape);
+    return hole ? mergeCells(outline, bandStrokeCells(hole, weight, holeAlign(align))) : outline;
+  }
   return bandStrokeCells(shape, weight, align);
+}
+
+// A hole's inside is outside its shape: its stroke lies the other way.
+function holeAlign(align: VectorAlign): VectorAlign {
+  return align === 'inner' ? 'outer' : align === 'outer' ? 'inner' : align;
 }
 
 /**
@@ -879,6 +1393,14 @@ export function vectorFillCells(vector: Vector): Cell[] {
   const { shape } = vector;
   if (!isClosedShape(shape)) { return []; }
   if (vector.stroke && vectorNudge(vector) && !isSquareRectangle(shape)) {
+    const hole = gearHole(shape);
+    if (hole && isParametricShape(shape)) {
+      const weight = vector.weight ?? 1;
+      return withoutCells(
+        enclosedCells(bandStrokeCells(shapeOutline(shape), weight, 'center', parametricCells(shape))),
+        insideCells(bandStrokeCells(hole, weight, 'center')),
+      );
+    }
     return enclosedCells(vectorStrokeCells(vector));
   }
   return shapeFillCells(shape);
@@ -953,6 +1475,9 @@ export function translateShape(shape: VectorShape, dx: number, dy: number): Vect
   const move = ([x, y]: VectorPoint): VectorPoint => [x + dx, y + dy];
   if (shape.type === 'rectangle' && shape.radius) {
     return { type: 'rectangle', from: move(shape.from), to: move(shape.to), radius: shape.radius };
+  }
+  if (isParametricShape(shape)) {
+    return withBox(shape, move(shape.from), move(shape.to));
   }
   if (shape.type !== 'path') {
     return { type: shape.type, from: move(shape.from), to: move(shape.to) };
@@ -1240,6 +1765,10 @@ export function shapePathData(shape: VectorShape, place: (point: VectorPoint) =>
   };
   if (shape.type === 'rectangle' && !isSquareRectangle(shape)) {
     return shapePathData(rectanglePath(shape), place);
+  }
+  if (isParametricShape(shape)) {
+    const hole = gearHole(shape);
+    return shapePathData(shapeOutline(shape), place) + (hole ? shapePathData(hole, place) : '');
   }
   if (shape.type === 'rectangle') {
     const [x0, y0] = shape.from;

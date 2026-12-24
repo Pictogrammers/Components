@@ -20,5 +20,8 @@ export const enum InputMode {
   VectorLine,
   VectorRectangle,
   VectorEllipse,
-  Reference
+  Reference,
+  VectorPolygon,
+  VectorStar,
+  VectorGear,
 };

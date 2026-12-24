@@ -41,10 +41,11 @@ import PgInputPixelEditor, {
 | `patternstart` |         | `{ detail: { x, y, selection } }` — cancelable. The pattern tool was pressed where no pattern layer is edited. Add a pattern layer, call `editPattern()` and `preventDefault()`; otherwise the editor adds its own (with an empty tile) on top. See [Pattern Layers](#pattern-layers) |
 | `patternchange` |        | `{ detail: { index, pattern } }` — a pattern's origin or area changed on the canvas (not fired by `setLayerPattern()`) |
 | `patternedit` |          | `{ detail: { index: null } }` — Escape stopped editing a pattern (not fired by `editPattern()`) |
-| `vectoradd` |            | `{ detail: { vector, name, tool } }` — cancelable. A vector tool finished a shape (`name` is `Path`, `Line`, `Rectangle` or `Ellipse`). Add a vector layer with `vector`, call `editVector()` and `preventDefault()`; otherwise the editor adds its own on top. See [Vector Layers](#vector-layers) |
+| `vectoradd` |            | `{ detail: { vector, name, tool } }` — cancelable. A vector tool finished a shape (`name` is `Path`, `Line`, `Rectangle`, `Ellipse`, `Polygon`, `Star` or `Gear`). Add a vector layer with `vector`, call `editVector()` and `preventDefault()`; otherwise the editor adds its own on top. See [Vector Layers](#vector-layers) |
 | `vectorchange` |         | `{ detail: { index, vector } }` — a vector's shape changed on the canvas (not fired by `setLayerVector()`) |
 | `vectoredit` |           | `{ detail: { index: null } }` — Escape stopped editing a vector layer (not fired by `editVector()`) |
 | `vectordelete` |         | `{ detail: { index } }` — Delete pressed on the edited vector layer with no anchor picked (or fewer than two would be left): remove the layer |
+| `inputmodechange` |      | `{ detail: { mode: 'vectorPen' } }` — the editor took a tool itself: a click (no drag) with the cursor on an open path's first or last anchor draws on from it with the pen. Pick the host's pen tool too; calling `inputModeVectorPen()` keeps the path being drawn |
 | `referencechange` |      | `{ detail: { index, reference } }` — a reference was moved or resized on the canvas or with the arrow keys (not fired by `setLayerReference()`) |
 | `referenceedit` |        | `{ detail: { index: null } }` — Escape, or a press on no reference in reference input mode, stopped editing a reference (not fired by `editReference()`) |
 | `referencedelete` |      | `{ detail: { index } }` — Delete pressed on the edited reference: remove the layer |
@@ -119,13 +120,14 @@ See usage for each method below.
 | `setLayerPattern(index, pattern)` | -  | Change some or all of a pattern layer's settings and redraw its pixels. `offset: null` makes the origin follow the area again. |
 | `setFillBrush(size)` / `getFillBrush()` | -  | Size of the brush painting a gradient's or pattern's area, `1` (a single cell) to `64`. |
 | `setFillBrushShape(shape)` / `getFillBrushShape()` | -  | Shape of that brush: `'square'` (default) or `'circle'`. |
-| `inputModeVectorPen()` / `inputModeVectorLine()` / `inputModeVectorRectangle()` / `inputModeVectorEllipse()` | -  | Vector tools. See [Vector Layers](#vector-layers). |
+| `inputModeVectorPen()` / `inputModeVectorLine()` / `inputModeVectorRectangle()` / `inputModeVectorEllipse()` / `inputModeVectorPolygon()` / `inputModeVectorStar()` / `inputModeVectorGear()` | -  | Vector tools. See [Vector Layers](#vector-layers). |
 | `editVector(index)` | -  | Edit a vector layer on the canvas: its anchors, handles or corners, and moving it. Makes it the active layer. `null` stops editing. Input modes other than cursor and the vector tools stop editing too. |
 | `getVectorEditing()` | -  | Index of the vector layer being edited, or `null`. |
 | `getVectorNode()` | -  | Anchor last picked in the edited path, or `null`. |
 | `getVectorNodes()` | -  | Anchors picked in the edited path, the last picked last. |
 | `setVectorNodes(indexes)` | -  | Pick anchors of the edited path, ex: all of them. |
-| `setVectorRadius(radius)` / `getVectorRadius()` | -  | Corner radius, in whole pixels, of the rectangles the rectangle tool draws; `0` (default) for square corners. |
+| `setVectorRadius(radius)` / `getVectorRadius()` | -  | Corner radius, in whole pixels, of the rectangles, polygons and stars the shape tools draw; `0` (default) for sharp corners. |
+| `setVectorOptions(options)` / `getVectorOptions()` | -  | What the shape tools draw with: `{ radius, sides, points, inner, teeth, depth, hole }`, see [Vector Layers](#vector-layers). Settings left out are kept. |
 | `getLayerVector(index)` | -  | A vector layer's `{ shape, stroke, fill, weight, align }`, `null` for other layers. |
 | `setLayerVector(index, vector)` | -  | Change some or all of a vector layer's settings and redraw its pixels. Points are snapped. |
 | `finishVectorPath()` | -  | Finish the path the pen is drawing, as Enter does. |
@@ -402,16 +404,47 @@ differently: 1 leaves out the corner pixel, 2 steps two then one, 3 three
 then one, one. Resizing keeps the radius; `setVectorRadius()` sets the
 rectangle tool's.
 
+Polygons, stars and gears keep their settings too, and are worked out
+from them, stretched to fill their box (`shapeOutline()`):
+
+- `{ type: 'polygon', from, to, sides, radius? }`: 3 to 64 corners.
+- `{ type: 'star', from, to, points, inner, radius? }`: 3 to 64 points,
+  the inner corners `inner` percent (1 to 100) as far from the middle.
+- `{ type: 'gear', from, to, teeth, depth, hole }`: 3 to 64 teeth standing
+  out `depth` percent (1 to 90) of its radius, and a round hole `hole`
+  percent (0 for none, up to 90) of it, no larger than most of the gear
+  inside its teeth. Its fill covers the hole's outline, as any shape's;
+  inner and outer strokes lie in and out of the gear around the hole too.
+
+A polygon's or star's optional `radius` (whole pixels, left out for sharp
+corners) rounds every corner, a star's inner ones too: a circle's arc of
+that radius touching both sides (one cubic curve), from an anchor on
+each side on the nearest pixel. On short sides the arcs are smaller,
+meeting halfway at most; a corner too wide for the radius to move off its
+pixel stays sharp.
+
+Each may be turned `rotation` degrees clockwise (left out, 0: its first
+corner, point or tooth up). Their corners are on the nearest pixels
+(halves away from the middle), and a line passing exactly between two
+pixels takes the one nearer the middle (on it, the one toward its end
+farther from the middle the other way), so they draw the same on either
+side of it, and flipped or turned a quarter as their pixels would be.
+Paths draw their lines as the line tool does, so a path through the same
+corners can draw a few pixels differently. `setVectorOptions()` sets what the tools draw with.
+
 The vector tools draw a new shape (and dispatch `vectoradd`):
 
 - Pen: click adds a corner, drag pulls out mirrored curve handles (Alt
   moves only the one ahead). Click the first anchor to close the path,
   Enter or Escape leaves it open, Backspace removes the last anchor.
   Without a path drawn, clicking the edited path's outline adds an anchor
-  there; clicking an open end draws on from it.
-- Line, rectangle, ellipse: drag. Shift locks lines (and pen segments and
-  handles) horizontal, vertical, 45° or 2:1, and makes squares and
-  circles; Alt draws from the center.
+  there; clicking an open end draws on from it. With the cursor, a click
+  (no drag) on an open end takes the pen to draw on from it
+  (`inputmodechange`).
+- Line, rectangle, ellipse, polygon, star, gear: drag. Shift locks lines
+  (and pen segments and handles) horizontal, vertical, 45° or 2:1, makes
+  squares and circles, and polygons, stars and gears in their own
+  proportions (not stretched); Alt draws from the center.
 
 While a vector is edited (`editVector(index)`), with the cursor or a
 vector tool: drag anchors, handles, corners or sides (Shift keeps a box's
