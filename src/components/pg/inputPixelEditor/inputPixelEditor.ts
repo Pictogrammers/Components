@@ -54,13 +54,16 @@ import {
   cloneVector,
   insertNode,
   moveHandle,
+  clampNodesMove,
   moveNode,
+  moveNodes,
   nearestOnPath,
   normalizeShape,
   normalizeVector,
   renderVector,
   reversePath,
   removeNode,
+  removeNodes,
   shapePathData,
   snapAnchor,
   snapHandle,
@@ -184,12 +187,19 @@ type VectorDraft = {
 // one), or changing the edited layer: moving it, an anchor, a handle or a
 // rectangle's or ellipse's side or corner (`box`).
 type VectorDrag = {
-  kind: 'draw' | 'penNode' | 'penClose' | 'move' | 'anchor' | 'in' | 'out' | 'box';
+  kind: 'draw' | 'penNode' | 'penClose' | 'move' | 'anchor' | 'in' | 'out' | 'box' | 'marquee';
   pointerId: number;
   // Pointer position when pressed, in pixels.
   start: VectorPoint;
   // Anchor, or box handle (see BOX_HANDLES).
   index: number;
+  // Anchors an anchor drag moves: the picked ones. For a marquee, the ones
+  // picked before it (kept with Shift or Ctrl).
+  nodes: number[];
+  // Marquee only: where the pointer is, and what a click there picks.
+  to?: VectorPoint;
+  startClient?: VectorPoint;
+  click?: { color: number; index: number | null } | null;
   // Put back by Escape.
   before: VectorShape;
   moved: boolean;
@@ -543,8 +553,9 @@ export default class PgInputPixelEditor extends HTMLElement {
   #fillHidden: Layer | null = null;
   // Vector layer being edited, see editVector().
   #vectorLayer: Layer | null = null;
-  // Anchor picked in the edited path, see getVectorNode().
-  #vectorNode: number | null = null;
+  // Anchors picked in the edited path, the last picked last, see
+  // getVectorNodes().
+  #vectorNodes: number[] = [];
   // Shape a vector tool is drawing.
   #vectorDraft: VectorDraft | null = null;
   #vectorDrag: VectorDrag | null = null;
@@ -3114,8 +3125,8 @@ export default class PgInputPixelEditor extends HTMLElement {
     if (!layer?.vector) { return; }
     layer.vector = normalizeVector({ ...layer.vector, ...vector });
     const shape = layer.vector.shape;
-    if (this.#vectorLayer === layer && (shape.type !== 'path' || (this.#vectorNode ?? 0) >= shape.nodes.length)) {
-      this.#vectorNode = null;
+    if (this.#vectorLayer === layer) {
+      this.#vectorNodes = shape.type === 'path' ? this.#vectorNodes.filter((node) => node < shape.nodes.length) : [];
     }
     this.#renderVector(index);
     this.#renderVectorEdit();
@@ -3124,8 +3135,10 @@ export default class PgInputPixelEditor extends HTMLElement {
   /**
    * Edit a vector layer on the canvas: drag its anchors, curve handles or
    * corners, drag inside it to move it (with the cursor tool), arrow keys
-   * nudge it or the picked anchor. Also makes it the active layer. null
-   * stops editing.
+   * nudge it or the picked anchors. Shift or Ctrl (Cmd) + click picks more
+   * anchors, or unpicks one; dragging past a path (not on another shape)
+   * picks its anchors in a box. Also makes it the active layer. null stops
+   * editing.
    */
   editVector(index: number | null) {
     const layer = index === null ? null : this.#layers[index] ?? null;
@@ -3142,11 +3155,29 @@ export default class PgInputPixelEditor extends HTMLElement {
   }
 
   /**
-   * Anchor picked in the edited path (arrow keys and Delete act on it),
-   * null for none.
+   * Anchor last picked in the edited path, null for none, see
+   * getVectorNodes().
    */
   getVectorNode() {
-    return this.#vectorNode;
+    return this.#vectorNodes[this.#vectorNodes.length - 1] ?? null;
+  }
+
+  /**
+   * Anchors picked in the edited path (dragging one, arrow keys and Delete
+   * act on them all), the last picked last.
+   */
+  getVectorNodes() {
+    return [...this.#vectorNodes];
+  }
+
+  /**
+   * Pick anchors of the edited path, ex: all of them. Others are left out.
+   */
+  setVectorNodes(indexes: number[]) {
+    const shape = this.#vectorLayer?.vector?.shape;
+    const count = shape?.type === 'path' ? shape.nodes.length : 0;
+    this.#vectorNodes = [...new Set(indexes)].filter((index) => Number.isInteger(index) && index >= 0 && index < count);
+    this.#renderVectorEdit();
   }
 
   /**
@@ -3172,7 +3203,7 @@ export default class PgInputPixelEditor extends HTMLElement {
       this.#finishVectorDrag(true);
     }
     if (layer !== this.#vectorLayer) {
-      this.#vectorNode = null;
+      this.#vectorNodes = [];
     }
     this.#vectorLayer = layer;
     const index = layer ? this.#layers.indexOf(layer) : -1;
@@ -3299,6 +3330,21 @@ export default class PgInputPixelEditor extends HTMLElement {
       const [x, y] = this.#getCell(event);
       const index = this.getLayerAt(x, y);
       const layer = index === null ? null : this.#layers[index];
+      // Past the edited path, not on another shape: dragging picks its
+      // anchors in a box (Shift or Ctrl add to them), a click acts as it
+      // would without it.
+      if (!layer?.vector && this.#vectorLayer?.vector?.shape.type === 'path' && this.#canEditVector()) {
+        event.preventDefault();
+        this.$wrapper.focus({ preventScroll: true });
+        const additive = event.shiftKey || event.ctrlKey || event.metaKey;
+        this.#startVectorDrag(event, 'marquee', point, -1, this.#vectorLayer.vector.shape);
+        const drag = this.#vectorDrag!;
+        drag.nodes = additive ? [...this.#vectorNodes] : [];
+        drag.to = point;
+        drag.startClient = [event.clientX, event.clientY];
+        drag.click = additive ? null : { color: this.getColorAt(x, y), index };
+        return true;
+      }
       if (!layer?.vector || layer === this.#vectorLayer) { return false; }
       this.dispatchEvent(new CustomEvent('selectlayer', {
         detail: { color: this.getColorAt(x, y), index },
@@ -3308,7 +3354,10 @@ export default class PgInputPixelEditor extends HTMLElement {
     if (!this.#canEditVector()) { return !!this.#vectorLayer && this.#isOnVector(point); }
     event.preventDefault();
     this.$wrapper.focus({ preventScroll: true });
-    this.#vectorNode = null;
+    // Shift or Ctrl keep the anchors picked, as they add to it on anchors.
+    if (!event.shiftKey && !event.ctrlKey && !event.metaKey) {
+      this.#vectorNodes = [];
+    }
     this.#startVectorDrag(event, 'move', point, -1, this.#vectorLayer!.vector!.shape);
     this.#renderVectorEdit();
     return true;
@@ -3353,7 +3402,7 @@ export default class PgInputPixelEditor extends HTMLElement {
         const inserted = insertNode(shape, nearest.segment, nearest.t);
         if (inserted.index !== -1) {
           layer!.vector!.shape = inserted.shape;
-          this.#vectorNode = inserted.index;
+          this.#vectorNodes = [inserted.index];
           const index = this.#layers.indexOf(layer!);
           this.#renderVector(index);
           this.#renderVectorEdit();
@@ -3396,21 +3445,35 @@ export default class PgInputPixelEditor extends HTMLElement {
           target: layer,
           shape: index === 0 ? reversePath(shape) : cloneShape(shape),
         };
-        this.#vectorNode = null;
+        this.#vectorNodes = [];
         this.#previewVectorDraft();
         return;
       }
       // Alt+click: a corner becomes smooth, a smooth anchor a corner.
       if (event.altKey) {
         layer!.vector!.shape = toggleSmooth(shape, index);
-        this.#vectorNode = index;
+        this.#vectorNodes = [index];
         const layerIndex = this.#layers.indexOf(layer!);
         this.#renderVector(layerIndex);
         this.#renderVectorEdit();
         this.#dispatchVectorChange(layerIndex);
         return;
       }
-      this.#vectorNode = index;
+      const picked = this.#vectorNodes;
+      if (event.shiftKey || event.ctrlKey || event.metaKey) {
+        // Shift or Ctrl (Cmd): picked too, or unpicked (then not dragged).
+        if (picked.includes(index)) {
+          this.#vectorNodes = picked.filter((node) => node !== index);
+          this.#renderVectorEdit();
+          return;
+        }
+        this.#vectorNodes = [...picked, index];
+      } else if (picked.includes(index)) {
+        // On a picked anchor: they all move, this one last picked.
+        this.#vectorNodes = [...picked.filter((node) => node !== index), index];
+      } else {
+        this.#vectorNodes = [index];
+      }
     }
     this.#startVectorDrag(event, kind, point, index, shape);
     this.#renderVectorEdit();
@@ -3423,6 +3486,7 @@ export default class PgInputPixelEditor extends HTMLElement {
       pointerId: event.pointerId,
       start,
       index,
+      nodes: kind === 'anchor' ? [...this.#vectorNodes] : [],
       before: cloneShape(shape),
       moved: false,
     };
@@ -3440,6 +3504,10 @@ export default class PgInputPixelEditor extends HTMLElement {
       return;
     }
     const point = this.#vectorPointAt(event);
+    if (drag.kind === 'marquee') {
+      this.#dragMarquee(drag, point, event);
+      return;
+    }
     const shape = this.#draggedShape(drag, point, event);
     if (!shape) { return; }
     const draft = this.#vectorDraft;
@@ -3510,7 +3578,13 @@ export default class PgInputPixelEditor extends HTMLElement {
         const target = event.shiftKey && neighbor && neighbor !== node
           ? snapVectorAngle(neighbor.point, offset)
           : offset;
-        return moveNode(before, drag.index, this.#clampAnchor(target));
+        const to = this.#clampAnchor(target);
+        if (drag.nodes.length <= 1) {
+          return moveNode(before, drag.index, to);
+        }
+        // The other picked anchors move as far, as long as all stay on.
+        const [dx, dy] = clampNodesMove(before, drag.nodes, to[0] - node.point[0], to[1] - node.point[1], this.width, this.height);
+        return moveNodes(before, drag.nodes, dx, dy);
       }
       case 'in':
       case 'out': {
@@ -3580,6 +3654,30 @@ export default class PgInputPixelEditor extends HTMLElement {
     return null;
   }
 
+  /**
+   * A marquee dragged to `point`: the edited path's anchors in it are
+   * picked, with those picked before it when it started with Shift or
+   * Ctrl. A few screen pixels from the press it is a drag, not a click.
+   */
+  #dragMarquee(drag: VectorDrag, point: VectorPoint, event: PointerEvent) {
+    const shape = this.#vectorLayer?.vector?.shape;
+    if (shape?.type !== 'path') { return; }
+    const [startX, startY] = drag.startClient ?? [event.clientX, event.clientY];
+    if (!drag.moved && Math.hypot(event.clientX - startX, event.clientY - startY) < 3) { return; }
+    drag.moved = true;
+    drag.to = point;
+    const minX = Math.min(drag.start[0], point[0]);
+    const maxX = Math.max(drag.start[0], point[0]);
+    const minY = Math.min(drag.start[1], point[1]);
+    const maxY = Math.max(drag.start[1], point[1]);
+    const inside = shape.nodes
+      .map((node, index) => ({ node, index }))
+      .filter(({ node }) => node.point[0] >= minX && node.point[0] <= maxX && node.point[1] >= minY && node.point[1] <= maxY)
+      .map(({ index }) => index);
+    this.#vectorNodes = [...new Set([...drag.nodes, ...inside])];
+    this.#renderVectorEdit();
+  }
+
   #handleVectorUp = (event: PointerEvent) => {
     if (event.pointerId !== this.#vectorDrag?.pointerId) { return; }
     this.#finishVectorDrag(false);
@@ -3601,6 +3699,16 @@ export default class PgInputPixelEditor extends HTMLElement {
     document.removeEventListener('pointermove', this.#handleVectorMove);
     document.removeEventListener('pointerup', this.#handleVectorUp);
     document.removeEventListener('pointercancel', this.#handleVectorCancel);
+    if (drag.kind === 'marquee') {
+      if (cancel) {
+        this.#vectorNodes = drag.nodes;
+      } else if (!drag.moved && drag.click) {
+        // A click: as the cursor tool does past a vector.
+        this.dispatchEvent(new CustomEvent('selectlayer', { detail: drag.click }));
+      }
+      this.#renderVectorEdit();
+      return;
+    }
     const draft = this.#vectorDraft;
     if (drag.kind === 'draw') {
       if (cancel || !drag.moved || !draft) {
@@ -3705,11 +3813,12 @@ export default class PgInputPixelEditor extends HTMLElement {
   }
 
   /**
-   * Arrow keys nudge the picked anchor or the whole shape a pixel, Shift
-   * ten. Delete removes the picked anchor, else asks the host to remove
-   * the layer (`vectordelete`). Enter finishes a path being drawn, Escape
-   * too, then unpicks the anchor, then stops editing. Backspace while
-   * drawing removes the last anchor. True when handled.
+   * Arrow keys nudge the picked anchors or the whole shape a pixel, Shift
+   * ten. Delete removes the picked anchors, else (or when less than two
+   * would be left) asks the host to remove the layer (`vectordelete`).
+   * Ctrl (Cmd) + A picks every anchor of a path. Enter finishes a path
+   * being drawn, Escape too, then unpicks the anchors, then stops editing.
+   * Backspace while drawing removes the last anchor. True when handled.
    */
   #handleVectorKey(event: KeyboardEvent) {
     const draft = this.#vectorDraft;
@@ -3733,8 +3842,8 @@ export default class PgInputPixelEditor extends HTMLElement {
           this.#finishVectorDraft();
           return true;
         }
-        if (this.#vectorNode !== null) {
-          this.#vectorNode = null;
+        if (this.#vectorNodes.length) {
+          this.#vectorNodes = [];
           this.#renderVectorEdit();
           return true;
         }
@@ -3765,10 +3874,10 @@ export default class PgInputPixelEditor extends HTMLElement {
         if (!this.#canEditVector()) { return true; }
         const index = this.#layers.indexOf(layer!);
         const shape = vector!.shape;
-        const node = this.#vectorNode;
-        if (shape.type === 'path' && node !== null && shape.nodes.length > 2) {
-          vector!.shape = removeNode(shape, node);
-          this.#vectorNode = null;
+        const nodes = this.#vectorNodes;
+        if (shape.type === 'path' && nodes.length && shape.nodes.length - nodes.length >= 2) {
+          vector!.shape = nodes.length === 1 ? removeNode(shape, nodes[0]) : removeNodes(shape, nodes);
+          this.#vectorNodes = [];
           this.#renderVector(index);
           this.#renderVectorEdit();
           this.#dispatchVectorChange(index);
@@ -3778,6 +3887,14 @@ export default class PgInputPixelEditor extends HTMLElement {
         return true;
       }
     }
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'a') {
+      const shape = vector?.shape;
+      if (draft || this.#vectorDrag || shape?.type !== 'path') { return false; }
+      event.preventDefault();
+      this.#vectorNodes = shape.nodes.map((_, index) => index);
+      this.#renderVectorEdit();
+      return true;
+    }
     const step = steps[event.key];
     if (!step || draft || this.#vectorDrag) { return false; }
     event.preventDefault();
@@ -3785,11 +3902,12 @@ export default class PgInputPixelEditor extends HTMLElement {
     const distance = event.shiftKey ? 10 : 1;
     const index = this.#layers.indexOf(layer!);
     const shape = vector!.shape;
-    const node = this.#vectorNode;
+    const nodes = this.#vectorNodes;
     let next: VectorShape;
-    if (shape.type === 'path' && node !== null && shape.nodes[node]) {
-      const [x, y] = shape.nodes[node].point;
-      next = moveNode(shape, node, this.#clampAnchor([x + step[0] * distance, y + step[1] * distance]));
+    if (shape.type === 'path' && nodes.length) {
+      // As far as all of them stay on the canvas.
+      const [dx, dy] = clampNodesMove(shape, nodes, step[0] * distance, step[1] * distance, this.width, this.height);
+      next = moveNodes(shape, nodes, dx, dy);
     } else {
       const [dx, dy] = clampShapeMove(shape, step[0] * distance, step[1] * distance, this.width, this.height);
       next = translateShape(shape, dx, dy);
@@ -3860,18 +3978,29 @@ export default class PgInputPixelEditor extends HTMLElement {
       const shape = vector.shape;
       nudge = vectorNudge(vector);
       outline(shape, 'outline');
+      const marquee = this.#vectorDrag?.kind === 'marquee' && this.#vectorDrag.moved ? this.#vectorDrag : null;
+      if (marquee?.to) {
+        const [x1, y1] = place(marquee.start);
+        const [x2, y2] = place(marquee.to);
+        parts.push(`<rect class="marquee" x="${number(Math.min(x1, x2))}" y="${number(Math.min(y1, y2))}" width="${number(Math.abs(x2 - x1))}" height="${number(Math.abs(y2 - y1))}"/>`);
+      }
       if (shape.type === 'path') {
-        const picked = this.#vectorNode;
+        const picked = new Set(this.#vectorNodes.filter((index) => shape.nodes[index]));
         const count = shape.nodes.length;
-        // Handles of the picked anchor and the ones beside it facing it.
+        // Handles of the picked anchors and the ones beside them facing them.
+        const shownHandles = new Set<string>();
         const handles: [number, 'in' | 'out'][] = [];
-        if (picked !== null && shape.nodes[picked]) {
-          handles.push([picked, 'in'], [picked, 'out']);
-          const previous = picked > 0 ? picked - 1 : shape.closed ? count - 1 : -1;
-          const next = picked < count - 1 ? picked + 1 : shape.closed ? 0 : -1;
-          if (previous !== -1) { handles.push([previous, 'out']); }
-          if (next !== -1) { handles.push([next, 'in']); }
-        }
+        const show = (index: number, side: 'in' | 'out') => {
+          if (index === -1 || shownHandles.has(`${index}${side}`)) { return; }
+          shownHandles.add(`${index}${side}`);
+          handles.push([index, side]);
+        };
+        picked.forEach((index) => {
+          show(index, 'in');
+          show(index, 'out');
+          show(index > 0 ? index - 1 : shape.closed ? count - 1 : -1, 'out');
+          show(index < count - 1 ? index + 1 : shape.closed ? 0 : -1, 'in');
+        });
         handles.forEach(([index, side]) => {
           const node = shape.nodes[index];
           const handle = node[side];
@@ -3885,7 +4014,7 @@ export default class PgInputPixelEditor extends HTMLElement {
           }
         });
         shape.nodes.forEach((node, index) => {
-          square(node.point, `data-kind="anchor" data-index="${index}"`, index === picked ? 'anchor picked' : 'anchor');
+          square(node.point, `data-kind="anchor" data-index="${index}"`, picked.has(index) ? 'anchor picked' : 'anchor');
         });
       } else {
         const minX = Math.min(shape.from[0], shape.to[0]);

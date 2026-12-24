@@ -1,0 +1,198 @@
+import { selectComponent } from '@pictogrammers/element';
+import { vi } from 'vitest';
+
+import './inputPixelEditor';
+import PgInputPixelEditor from './inputPixelEditor';
+import { VectorPoint } from './utils/vector';
+
+const PG_INPUT_PIXEL_EDITOR = 'pg-input-pixel-editor';
+
+// jsdom has no 2D canvas: any drawing call does nothing.
+function fakeContext(): any {
+  const image = (width = 1, height = 1) => ({ width, height, data: new Uint8ClampedArray(Math.max(1, width * height) * 4) });
+  const values: Record<string | symbol, unknown> = {};
+  return new Proxy(values, {
+    get: (target, key) => {
+      if (key in target) { return target[key]; }
+      if (key === 'createImageData' || key === 'getImageData') { return image; }
+      if (key === 'measureText') { return () => ({ width: 0 }); }
+      if (key === 'getLineDash') { return () => []; }
+      return () => undefined;
+    },
+    set: (target, key, value) => {
+      target[key] = value;
+      return true;
+    },
+  });
+}
+
+// Element connects components with custom tags after a Promise.
+const connected = () => new Promise((resolve) => setTimeout(resolve));
+
+describe('pg-input-pixel-editor vector anchors', () => {
+
+  let component: PgInputPixelEditor;
+  let layer: number;
+
+  beforeAll(() => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(fakeContext);
+  });
+
+  afterAll(() => {
+    vi.restoreAllMocks();
+  });
+
+  beforeEach(async () => {
+    document.body.appendChild(document.createElement(PG_INPUT_PIXEL_EDITOR));
+    component = selectComponent<PgInputPixelEditor>(PG_INPUT_PIXEL_EDITOR);
+    await connected();
+    component.inputModeCursor();
+    component.addLayer({
+      name: 'Path',
+      type: 'vector',
+      vector: {
+        shape: { type: 'path', nodes: [{ point: [1, 1] }, { point: [5, 1] }, { point: [5, 5] }, { point: [1, 5] }], closed: false },
+        stroke: 1,
+        fill: 0,
+      },
+    } as any);
+    layer = component.getData().length - 1;
+    component.editVector(layer);
+  });
+
+  afterEach(() => {
+    while (document.body.firstChild) {
+      document.body.removeChild(document.body.firstChild);
+    }
+  });
+
+  // Where a pixel's center is on the page: the canvas sits at 0, 0 here.
+  const client = (point: VectorPoint) => {
+    const total = component.size + component.gridSize;
+    return { clientX: point[0] * total + component.size / 2, clientY: point[1] * total + component.size / 2 };
+  };
+
+  function points() {
+    const shape = component.getLayerVector(layer)!.shape;
+    return shape.type === 'path' ? shape.nodes.map((node) => node.point) : [];
+  }
+
+  function anchor(index: number) {
+    return component.$vector.querySelector(`[data-kind="anchor"][data-index="${index}"]`) as SVGElement;
+  }
+
+  // A click on an anchor, keys held; with `to`, dragged there first.
+  function press(index: number, keys: PointerEventInit = {}, to?: VectorPoint) {
+    const from = points()[index];
+    anchor(index).dispatchEvent(new PointerEvent('pointerdown', {
+      ...client(from), button: 0, buttons: 1, bubbles: true, composed: true, ...keys,
+    }));
+    if (to) {
+      document.dispatchEvent(new PointerEvent('pointermove', { ...client(to), buttons: 1, bubbles: true }));
+    }
+    document.dispatchEvent(new PointerEvent('pointerup', { ...client(to ?? from), bubbles: true }));
+  }
+
+  function key(key: string, keys: KeyboardEventInit = {}) {
+    component.$wrapper.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...keys }));
+  }
+
+  it('picks more anchors with Shift or Ctrl, and unpicks them', () => {
+    press(0);
+    expect(component.getVectorNodes()).toEqual([0]);
+    press(2, { shiftKey: true });
+    press(1, { ctrlKey: true });
+    expect(component.getVectorNodes()).toEqual([0, 2, 1]);
+    expect(component.getVectorNode()).toBe(1);
+    expect(component.$vector.querySelectorAll('rect.anchor.picked')).toHaveLength(3);
+    press(2, { metaKey: true });
+    expect(component.getVectorNodes()).toEqual([0, 1]);
+    // A click alone picks just the one.
+    press(3);
+    expect(component.getVectorNodes()).toEqual([3]);
+  });
+
+  it('nudges the picked anchors with the arrow keys, as far as all stay on', () => {
+    component.setVectorNodes([0, 3]);
+    key('ArrowRight');
+    expect(points()).toEqual([[2, 1], [5, 1], [5, 5], [2, 5]]);
+    key('ArrowUp', { shiftKey: true });
+    // Up 1 of 10: anchor 0 is then on the top row.
+    expect(points()).toEqual([[2, 0], [5, 1], [5, 5], [2, 4]]);
+  });
+
+  it('drags the picked anchors together', () => {
+    component.setVectorNodes([0, 1]);
+    press(1, {}, [6, 3]);
+    expect(points()).toEqual([[2, 3], [6, 3], [5, 5], [1, 5]]);
+    expect(component.getVectorNodes()).toEqual([0, 1]);
+    // Not picked: dragged alone, and picked alone.
+    press(2, {}, [5, 6]);
+    expect(points()).toEqual([[2, 3], [6, 3], [5, 6], [1, 5]]);
+    expect(component.getVectorNodes()).toEqual([2]);
+  });
+
+  it('picks every anchor with Ctrl+A, and deletes the picked ones', () => {
+    key('a', { ctrlKey: true });
+    expect(component.getVectorNodes()).toEqual([0, 1, 2, 3]);
+    component.setVectorNodes([1, 2]);
+    key('Delete');
+    expect(points()).toEqual([[1, 1], [1, 5]]);
+    expect(component.getVectorNodes()).toEqual([]);
+  });
+
+  it('asks to delete the layer when fewer than two anchors would be left', () => {
+    const deleted: any[] = [];
+    component.addEventListener('vectordelete', (e: any) => deleted.push(e.detail.index));
+    component.setVectorNodes([0, 1, 2]);
+    key('Delete');
+    expect(deleted).toEqual([layer]);
+    expect(points()).toHaveLength(4);
+  });
+
+  // Pressed on the canvas past the path, dragged, let go.
+  function marquee(from: VectorPoint, to: VectorPoint, keys: PointerEventInit = {}) {
+    component.$canvas.dispatchEvent(new PointerEvent('pointerdown', {
+      ...client(from), button: 0, buttons: 1, bubbles: true, composed: true, ...keys,
+    }));
+    if (to !== from) {
+      document.dispatchEvent(new PointerEvent('pointermove', { ...client(to), buttons: 1, bubbles: true }));
+    }
+    document.dispatchEvent(new PointerEvent('pointerup', { ...client(to), bubbles: true }));
+  }
+
+  it('picks the anchors in a box dragged past the path, Shift adding to them', () => {
+    const picked: any[] = [];
+    component.addEventListener('selectlayer', (e: any) => picked.push(e.detail.index));
+    marquee([7, 0], [4, 3]);
+    expect(component.getVectorNodes()).toEqual([1]);
+    expect(points()).toEqual([[1, 1], [5, 1], [5, 5], [1, 5]]);
+    marquee([0, 7], [2, 4], { shiftKey: true });
+    expect(component.getVectorNodes()).toEqual([1, 3]);
+    // Without Shift: only those in it.
+    marquee([0, 0], [9, 2]);
+    expect(component.getVectorNodes()).toEqual([0, 1]);
+    // Dragging picks, not layers.
+    expect(picked).toEqual([]);
+    expect(component.$vector.querySelector('rect.marquee')).toBeNull();
+  });
+
+  it('acts as a click past the path when not dragged', () => {
+    const picked: any[] = [];
+    component.addEventListener('selectlayer', (e: any) => picked.push(e.detail.index));
+    component.setVectorNodes([0]);
+    marquee([8, 8], [8, 8]);
+    expect(picked).toEqual([null]);
+    expect(component.getVectorNodes()).toEqual([0]);
+  });
+
+  it('unpicks the anchors with Escape before it stops editing', () => {
+    component.setVectorNodes([0, 1]);
+    key('Escape');
+    expect(component.getVectorNodes()).toEqual([]);
+    expect(component.getVectorEditing()).toBe(layer);
+    key('Escape');
+    expect(component.getVectorEditing()).toBeNull();
+  });
+
+});

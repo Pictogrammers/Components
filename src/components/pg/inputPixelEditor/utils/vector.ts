@@ -848,6 +848,38 @@ export function moveNode(shape: VectorPath, index: number, point: VectorPoint): 
 }
 
 /**
+ * Move some of a path's anchors by (dx, dy), each with its handles.
+ */
+export function moveNodes(shape: VectorPath, indexes: number[], dx: number, dy: number): VectorPath {
+  const copy = cloneShape(shape) as VectorPath;
+  new Set(indexes).forEach((index) => {
+    const node = copy.nodes[index];
+    if (!node) { return; }
+    node.point = [node.point[0] + dx, node.point[1] + dy];
+    if (node.in) { node.in = [node.in[0] + dx, node.in[1] + dy]; }
+    if (node.out) { node.out = [node.out[0] + dx, node.out[1] + dy]; }
+  });
+  return copy;
+}
+
+/**
+ * How far (dx, dy) some of a path's anchors can move and all stay on
+ * pixels 0..width - 1 and 0..height - 1, the nearest to the asked move.
+ */
+export function clampNodesMove(shape: VectorPath, indexes: number[], dx: number, dy: number, width: number, height: number): VectorPoint {
+  const points = indexes.map((index) => shape.nodes[index]?.point).filter((point): point is VectorPoint => !!point);
+  if (points.length === 0) { return [0, 0]; }
+  const minX = Math.min(...points.map(([x]) => x));
+  const maxX = Math.max(...points.map(([x]) => x));
+  const minY = Math.min(...points.map(([, y]) => y));
+  const maxY = Math.max(...points.map(([, y]) => y));
+  return [
+    Math.max(-minX, Math.min(width - 1 - maxX, dx)) + 0,
+    Math.max(-minY, Math.min(height - 1 - maxY, dy)) + 0,
+  ];
+}
+
+/**
  * Move one of a path anchor's handles. A smooth node's other handle
  * mirrors it through the anchor, unless `breakMirror`, which makes the
  * node a corner. A handle moved onto its anchor is removed.
@@ -932,6 +964,21 @@ export function removeNode(shape: VectorPath, index: number): VectorPath {
   const copy = cloneShape(shape) as VectorPath;
   if (copy.nodes.length <= 2 || !copy.nodes[index]) { return copy; }
   copy.nodes.splice(index, 1);
+  if (copy.nodes.length < 3) {
+    copy.closed = false;
+  }
+  return copy;
+}
+
+/**
+ * Remove some of a path's anchors. Nothing is removed unless two are
+ * left; less than three can't stay closed.
+ */
+export function removeNodes(shape: VectorPath, indexes: number[]): VectorPath {
+  const copy = cloneShape(shape) as VectorPath;
+  const removed = new Set(indexes.filter((index) => !!copy.nodes[index]));
+  if (copy.nodes.length - removed.size < 2) { return copy; }
+  copy.nodes = copy.nodes.filter((_, index) => !removed.has(index));
   if (copy.nodes.length < 3) {
     copy.closed = false;
   }

@@ -635,3 +635,11 @@ path.hide {
 [part="vector"] [data-side="1,0"] {
   cursor: ew-resize;
 }
+
+[part="vector"] rect.marquee {
+  fill: rgba(27, 121, 200, 0.1);
+  stroke: #1B79C8;
+  stroke-width: 1px;
+  stroke-dasharray: 3px 2px;
+  pointer-events: none;
+}

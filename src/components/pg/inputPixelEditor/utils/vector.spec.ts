@@ -7,15 +7,18 @@ import {
   VectorNode,
   VectorPath,
   VectorShape,
+  clampNodesMove,
   clampShapeMove,
   insertNode,
   isClosedShape,
   moveHandle,
   moveNode,
+  moveNodes,
   nearestOnPath,
   normalizeVector,
   pathCells,
   removeNode,
+  removeNodes,
   renderVector,
   shapeBounds,
   shapeCells,
@@ -278,6 +281,33 @@ describe('editing', () => {
     expect(removed.nodes.map((node) => node.point)).toEqual([[0, 0], [6, 0]]);
     expect(removed.closed).toBe(false);
     expect(removeNode(removed, 0).nodes).toHaveLength(2);
+  });
+
+  it('moves some anchors together, each with its handles', () => {
+    const shape = path([{ point: [1, 1], out: [2.5, 1] }, { point: [5, 5], in: [4, 5] }, { point: [7, 1] }]);
+    const moved = moveNodes(shape, [0, 1, 1], 1, -1);
+    expect(moved.nodes[0]).toEqual({ point: [2, 0], out: [3.5, 0] });
+    expect(moved.nodes[1]).toEqual({ point: [6, 4], in: [5, 4] });
+    expect(moved.nodes[2]).toEqual({ point: [7, 1] });
+    // Unchanged.
+    expect(shape.nodes[0].point).toEqual([1, 1]);
+  });
+
+  it('keeps moved anchors on the canvas, all of them', () => {
+    const shape = path([{ point: [1, 1] }, { point: [5, 5] }, { point: [7, 0] }]);
+    expect(clampNodesMove(shape, [0, 1], -3, 9, 8, 8)).toEqual([-1, 2]);
+    // Anchors not moved don't count.
+    expect(clampNodesMove(shape, [0], 0, -1, 8, 8)).toEqual([0, -1]);
+    expect(clampNodesMove(shape, [], 2, 2, 8, 8)).toEqual([0, 0]);
+  });
+
+  it('removes some anchors, keeping two', () => {
+    const shape = path([{ point: [0, 0] }, { point: [3, 3] }, { point: [6, 0] }, { point: [6, 6] }], true);
+    const removed = removeNodes(shape, [1, 3]);
+    expect(removed.nodes.map((node) => node.point)).toEqual([[0, 0], [6, 0]]);
+    expect(removed.closed).toBe(false);
+    expect(removeNodes(shape, [0]).closed).toBe(true);
+    expect(removeNodes(shape, [0, 1, 2]).nodes).toHaveLength(4);
   });
 
   it('inserts a node on a pixel, keeping a curve\'s shape', () => {

@@ -44,7 +44,7 @@ import PgInputPixelEditor, {
 | `vectoradd` |            | `{ detail: { vector, name, tool } }` — cancelable. A vector tool finished a shape (`name` is `Path`, `Line`, `Rectangle` or `Ellipse`). Add a vector layer with `vector`, call `editVector()` and `preventDefault()`; otherwise the editor adds its own on top. See [Vector Layers](#vector-layers) |
 | `vectorchange` |         | `{ detail: { index, vector } }` — a vector's shape changed on the canvas (not fired by `setLayerVector()`) |
 | `vectoredit` |           | `{ detail: { index: null } }` — Escape stopped editing a vector layer (not fired by `editVector()`) |
-| `vectordelete` |         | `{ detail: { index } }` — Delete pressed on the edited vector layer with no anchor picked: remove the layer |
+| `vectordelete` |         | `{ detail: { index } }` — Delete pressed on the edited vector layer with no anchor picked (or fewer than two would be left): remove the layer |
 | `referencechange` |      | `{ detail: { index, reference } }` — a reference was moved or resized on the canvas or with the arrow keys (not fired by `setLayerReference()`) |
 | `referenceedit` |        | `{ detail: { index: null } }` — Escape, or a press on no reference in reference input mode, stopped editing a reference (not fired by `editReference()`) |
 | `referencedelete` |      | `{ detail: { index } }` — Delete pressed on the edited reference: remove the layer |
@@ -122,7 +122,9 @@ See usage for each method below.
 | `inputModeVectorPen()` / `inputModeVectorLine()` / `inputModeVectorRectangle()` / `inputModeVectorEllipse()` | -  | Vector tools. See [Vector Layers](#vector-layers). |
 | `editVector(index)` | -  | Edit a vector layer on the canvas: its anchors, handles or corners, and moving it. Makes it the active layer. `null` stops editing. Input modes other than cursor and the vector tools stop editing too. |
 | `getVectorEditing()` | -  | Index of the vector layer being edited, or `null`. |
-| `getVectorNode()` | -  | Anchor picked in the edited path, or `null`. |
+| `getVectorNode()` | -  | Anchor last picked in the edited path, or `null`. |
+| `getVectorNodes()` | -  | Anchors picked in the edited path, the last picked last. |
+| `setVectorNodes(indexes)` | -  | Pick anchors of the edited path, ex: all of them. |
 | `getLayerVector(index)` | -  | A vector layer's `{ shape, stroke, fill, weight, align }`, `null` for other layers. |
 | `setLayerVector(index, vector)` | -  | Change some or all of a vector layer's settings and redraw its pixels. Points are snapped. |
 | `finishVectorPath()` | -  | Finish the path the pen is drawing, as Enter does. |
@@ -407,12 +409,16 @@ The vector tools draw a new shape (and dispatch `vectoradd`):
 While a vector is edited (`editVector(index)`), with the cursor or a
 vector tool: drag anchors, handles, corners or sides (Shift keeps a box's
 proportions, Alt resizes from its center); click an anchor to pick it
-and show its handles; Alt+click an anchor toggles corner and smooth;
+and show its handles; Shift or Ctrl (Cmd) + click an anchor picks it too,
+or unpicks it, and Ctrl (Cmd) + A picks them all; dragging past a path
+(not on another shape) picks its anchors in a box, Shift or Ctrl adding
+them to those picked (a click there acts as it would anyway); dragging a
+picked anchor moves every picked one; Alt+click an anchor toggles corner and smooth;
 Alt+drag a handle breaks the mirror; drag inside the shape (cursor) to
-move it by whole pixels. Arrow keys nudge the picked anchor or the shape
-(Shift for 10), Delete removes the picked anchor (else dispatches
-`vectordelete`), Escape puts back a drag, unpicks the anchor, then stops
-editing. `removeColor()` and `moveColor()` keep a vector's colors.
+move it by whole pixels. Arrow keys nudge the picked anchors or the shape
+(Shift for 10), Delete removes the picked anchors (else, or when fewer
+than two would be left, dispatches `vectordelete`), Escape puts back a
+drag, unpicks the anchors, then stops editing. `removeColor()` and `moveColor()` keep a vector's colors.
 
 ## Reference Layers
 
