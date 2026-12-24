@@ -35,13 +35,21 @@ export type VectorNode = {
   smooth?: boolean;
 };
 
-export type VectorRectangle = { type: 'rectangle'; from: VectorPoint; to: VectorPoint };
+export type VectorRectangle = {
+  type: 'rectangle';
+  from: VectorPoint;
+  to: VectorPoint;
+  // Corner radius in whole pixels, square when left out. Drawn no larger
+  // than the rectangle allows, see rectangleRadius().
+  radius?: number;
+};
 export type VectorEllipse = { type: 'ellipse'; from: VectorPoint; to: VectorPoint };
 export type VectorPath = { type: 'path'; nodes: VectorNode[]; closed: boolean };
 
 /**
- * A rectangle or ellipse between two corner pixels (included), or a path
- * through its nodes. A line is a path of two.
+ * A rectangle (its corners square or rounded) or ellipse between two
+ * corner pixels (included), or a path through its nodes. A line is a path
+ * of two.
  */
 export type VectorShape = VectorRectangle | VectorEllipse | VectorPath;
 
@@ -55,6 +63,9 @@ export const VECTOR_ALIGNS: VectorAlign[] = ['center', 'inner', 'outer'];
 
 // Widest stroke, in pixels.
 export const MAX_VECTOR_WEIGHT = 64;
+
+// Largest corner radius kept, in pixels.
+export const MAX_VECTOR_RADIUS = 4096;
 
 export type Vector = {
   shape: VectorShape;
@@ -128,12 +139,15 @@ export function normalizeNode(value: unknown): VectorNode | null {
  * pixels, handles to quarter pixels. Anything invalid is an empty path.
  */
 export function normalizeShape(value: unknown): VectorShape {
-  const input = value as { type?: unknown; from?: unknown; to?: unknown; nodes?: unknown; closed?: unknown } | null;
+  const input = value as { type?: unknown; from?: unknown; to?: unknown; radius?: unknown; nodes?: unknown; closed?: unknown } | null;
   if (input?.type === 'rectangle' || input?.type === 'ellipse') {
     const from = toPoint(input.from, snapAnchor);
     const to = toPoint(input.to, snapAnchor);
     if (from && to) {
-      return { type: input.type, from, to };
+      const radius = isNumber(input.radius) ? Math.min(MAX_VECTOR_RADIUS, Math.round(input.radius)) : 0;
+      return input.type === 'rectangle' && radius > 0
+        ? { type: 'rectangle', from, to, radius }
+        : { type: input.type, from, to };
     }
   }
   if (input?.type === 'path' && Array.isArray(input.nodes)) {
@@ -161,6 +175,9 @@ export function normalizeVector(value: Partial<Vector> | null | undefined): Vect
 }
 
 export function cloneShape(shape: VectorShape): VectorShape {
+  if (shape.type === 'rectangle' && shape.radius) {
+    return { type: 'rectangle', from: [...shape.from], to: [...shape.to], radius: shape.radius };
+  }
   if (shape.type !== 'path') {
     return { type: shape.type, from: [...shape.from], to: [...shape.to] };
   }
@@ -193,6 +210,136 @@ export function cloneVector(vector: Vector): Vector {
  */
 export function isClosedShape(shape: VectorShape) {
   return shape.type !== 'path' || (shape.closed && shape.nodes.length > 1);
+}
+
+/**
+ * Largest corner radius a rectangle `width` x `height` pixels can draw:
+ * its two corners' curves meet in the middle of its shorter side.
+ */
+export function maxRectangleRadius(width: number, height: number) {
+  return Math.max(0, Math.floor((Math.min(width, height) - 1) / 2));
+}
+
+/**
+ * The corner radius a rectangle draws: its radius, no larger than it
+ * allows (see maxRectangleRadius()). 0 for square corners.
+ */
+export function rectangleRadius(shape: VectorRectangle) {
+  const width = Math.abs(shape.to[0] - shape.from[0]) + 1;
+  const height = Math.abs(shape.to[1] - shape.from[1]) + 1;
+  return Math.max(0, Math.min(Math.round(shape.radius ?? 0), maxRectangleRadius(width, height)));
+}
+
+// Handle length of a quarter circle as a cubic curve, per radius.
+const KAPPA = 0.5522847498;
+
+/**
+ * A rectangle's true outline as a closed path, clockwise from its top
+ * edge: a straight side between each corner's curves, each rounded corner
+ * a quarter circle of its radius (one cubic curve, handles on quarter
+ * pixels) through the pixels where its sides start. Where the curves meet
+ * (no side between) they share an anchor. Square corners are a path
+ * through the four corners.
+ *
+ * Wide strokes are drawn along it, see bandStrokeCells(); the one pixel
+ * outline and fill are its pixels, see roundedRectangleFill().
+ */
+export function rectanglePath(shape: VectorRectangle): VectorPath {
+  const minX = Math.min(shape.from[0], shape.to[0]);
+  const maxX = Math.max(shape.from[0], shape.to[0]);
+  const minY = Math.min(shape.from[1], shape.to[1]);
+  const maxY = Math.max(shape.from[1], shape.to[1]);
+  const r = rectangleRadius(shape);
+  if (r === 0) {
+    const corners: VectorPoint[] = [[minX, minY], [maxX, minY], [maxX, maxY], [minX, maxY]];
+    return { type: 'path', nodes: corners.map((point) => ({ point })), closed: true };
+  }
+  const k = snapHandle(r * KAPPA);
+  const nodes: VectorNode[] = [
+    // Top: left then right.
+    { point: [minX + r, minY], in: [minX + r - k, minY] },
+    { point: [maxX - r, minY], out: [maxX - r + k, minY] },
+    // Right: top then bottom.
+    { point: [maxX, minY + r], in: [maxX, minY + r - k] },
+    { point: [maxX, maxY - r], out: [maxX, maxY - r + k] },
+    // Bottom: right then left.
+    { point: [maxX - r, maxY], in: [maxX - r + k, maxY] },
+    { point: [minX + r, maxY], out: [minX + r - k, maxY] },
+    // Left: bottom then top.
+    { point: [minX, maxY - r], in: [minX, maxY - r + k] },
+    { point: [minX, minY + r], out: [minX, minY + r - k] },
+  ];
+  // A side with no length: its two anchors are one, both handles kept.
+  const merged: VectorNode[] = [];
+  nodes.forEach((node) => {
+    const last = merged[merged.length - 1];
+    if (last && samePoint(last.point, node.point)) {
+      if (node.out) { last.out = node.out; }
+      last.smooth = true;
+      return;
+    }
+    merged.push(node);
+  });
+  return { type: 'path', nodes: merged, closed: true };
+}
+
+/**
+ * Whether a shape is a rectangle with square corners, drawn as a box.
+ */
+function isSquareRectangle(shape: VectorShape): shape is VectorRectangle {
+  return shape.type === 'rectangle' && rectangleRadius(shape) === 0;
+}
+
+/**
+ * A rounded rectangle's pixels, by row: the first and last column each
+ * covers. In a corner of radius r, a pixel is covered when its center is
+ * within r of the corner's center (r pixels in from both sides), so the
+ * corner's curve starts r pixels along each side, ex: r 1 leaves out the
+ * corner pixel, r 2 a step of two, r 3 a step of three then one, one. Each
+ * radius draws a different corner.
+ */
+function roundedRectangleRows(shape: VectorRectangle) {
+  const minX = Math.min(shape.from[0], shape.to[0]);
+  const maxX = Math.max(shape.from[0], shape.to[0]);
+  const minY = Math.min(shape.from[1], shape.to[1]);
+  const maxY = Math.max(shape.from[1], shape.to[1]);
+  const r = rectangleRadius(shape);
+  const rows = new Map<number, [number, number]>();
+  for (let y = minY; y <= maxY; y++) {
+    // Rows from the corner's center, in its rows.
+    const fromCenter = Math.max(0, minY + r - y, y - (maxY - r));
+    const inset = fromCenter === 0 ? 0 : Math.ceil(r - Math.sqrt(r * r - fromCenter * fromCenter) - EPSILON);
+    rows.set(y, [minX + inset, maxX - inset]);
+  }
+  return rows;
+}
+
+/**
+ * Pixels a rounded rectangle covers, see roundedRectangleRows().
+ */
+function roundedRectangleFill(shape: VectorRectangle): Cell[] {
+  const cells: Cell[] = [];
+  roundedRectangleRows(shape).forEach(([left, right], y) => {
+    for (let x = left; x <= right; x++) {
+      cells.push({ x, y });
+    }
+  });
+  return cells;
+}
+
+/**
+ * A rounded rectangle's one pixel outline: the pixels it covers beside
+ * (not across a corner from) one it doesn't, so its fill stays inside it.
+ */
+function roundedRectangleCells(shape: VectorRectangle): Cell[] {
+  const rows = roundedRectangleRows(shape);
+  const covers = (x: number, y: number) => {
+    const row = rows.get(y);
+    return !!row && x >= row[0] && x <= row[1];
+  };
+  return roundedRectangleFill(shape).filter(({ x, y }) => (
+    !covers(x - 1, y) || !covers(x + 1, y) || !covers(x, y - 1) || !covers(x, y + 1)
+  ));
 }
 
 /**
@@ -366,9 +513,13 @@ export function pathCells(shape: VectorPath): Cell[] {
 
 /**
  * Pixels of a shape's outline. Rectangles and ellipses are drawn like the
- * pixel tools draw them, between two corner pixels.
+ * pixel tools draw them, between two corner pixels; rounded corners see
+ * roundedRectangleRows().
  */
 export function shapeCells(shape: VectorShape): Cell[] {
+  if (shape.type === 'rectangle' && !isSquareRectangle(shape)) {
+    return roundedRectangleCells(shape);
+  }
   if (shape.type === 'rectangle') {
     const [x0, y0] = shape.from;
     const [x1, y1] = shape.to;
@@ -447,6 +598,9 @@ function enclosedCells(outline: Cell[]): Cell[] {
  */
 export function shapeFillCells(shape: VectorShape): Cell[] {
   if (!isClosedShape(shape)) { return []; }
+  if (shape.type === 'rectangle' && !isSquareRectangle(shape)) {
+    return roundedRectangleFill(shape);
+  }
   return enclosedCells(shapeCells(shape));
 }
 
@@ -587,12 +741,13 @@ function strokeOutline(shape: VectorEllipse | VectorPath) {
 const MITER_LIMIT = 4;
 
 /**
- * An ellipse's or path's stroke wider than a pixel: pixels whose centers
- * are within half the weight of the true outline (moved by vectorNudge()),
- * or for an inner or outer stroke within the weight less half a pixel and
- * on its side of the one pixel outline, which is kept.
+ * An ellipse's, path's or rounded rectangle's stroke wider than a pixel:
+ * pixels whose centers are within half the weight of the true outline
+ * (moved by vectorNudge(), a rounded rectangle's see rectanglePath()), or
+ * for an inner or outer stroke within the weight less half a pixel and on
+ * its side of the one pixel outline, which is kept.
  */
-function bandStrokeCells(shape: VectorEllipse | VectorPath, weight: number, align: VectorAlign): Cell[] {
+function bandStrokeCells(shape: VectorRectangle | VectorEllipse | VectorPath, weight: number, align: VectorAlign): Cell[] {
   const outline = shapeCells(shape);
   const nudge = align === 'center' && weight % 2 === 0 ? 0.5 : 0;
   const reach = align === 'center' ? weight / 2 : weight - 0.5;
@@ -615,7 +770,7 @@ function bandStrokeCells(shape: VectorEllipse | VectorPath, weight: number, alig
   if (!nudge) {
     outline.forEach(({ x, y }) => cells.set(key(x, y), { x, y }));
   }
-  const { points, corners, ends } = strokeOutline(shape);
+  const { points, corners, ends } = strokeOutline(shape.type === 'rectangle' ? rectanglePath(shape) : shape);
   // Pieces this close (along the outline) to an end may reach past it.
   const lengths = [0];
   for (let i = 1; i < points.length; i++) {
@@ -711,7 +866,7 @@ export function vectorStrokeCells(vector: Vector): Cell[] {
   const weight = vector.weight ?? 1;
   if (weight <= 1) { return shapeCells(shape); }
   const align = vectorAlign(vector);
-  if (shape.type === 'rectangle') { return rectangleStrokeCells(shape, weight, align); }
+  if (isSquareRectangle(shape)) { return rectangleStrokeCells(shape, weight, align); }
   return bandStrokeCells(shape, weight, align);
 }
 
@@ -723,7 +878,7 @@ export function vectorStrokeCells(vector: Vector): Cell[] {
 export function vectorFillCells(vector: Vector): Cell[] {
   const { shape } = vector;
   if (!isClosedShape(shape)) { return []; }
-  if (vector.stroke && vectorNudge(vector) && shape.type !== 'rectangle') {
+  if (vector.stroke && vectorNudge(vector) && !isSquareRectangle(shape)) {
     return enclosedCells(vectorStrokeCells(vector));
   }
   return shapeFillCells(shape);
@@ -796,6 +951,9 @@ export function shapePoints(shape: VectorShape): VectorPoint[] {
  */
 export function translateShape(shape: VectorShape, dx: number, dy: number): VectorShape {
   const move = ([x, y]: VectorPoint): VectorPoint => [x + dx, y + dy];
+  if (shape.type === 'rectangle' && shape.radius) {
+    return { type: 'rectangle', from: move(shape.from), to: move(shape.to), radius: shape.radius };
+  }
   if (shape.type !== 'path') {
     return { type: shape.type, from: move(shape.from), to: move(shape.to) };
   }
@@ -1080,6 +1238,9 @@ export function shapePathData(shape: VectorShape, place: (point: VectorPoint) =>
     const [x, y] = place(point);
     return `${+x.toFixed(3)},${+y.toFixed(3)}`;
   };
+  if (shape.type === 'rectangle' && !isSquareRectangle(shape)) {
+    return shapePathData(rectanglePath(shape), place);
+  }
   if (shape.type === 'rectangle') {
     const [x0, y0] = shape.from;
     const [x1, y1] = shape.to;

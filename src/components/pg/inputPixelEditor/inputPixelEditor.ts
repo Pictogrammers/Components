@@ -45,6 +45,7 @@ import {
   renderPattern,
 } from './utils/pattern';
 import {
+  MAX_VECTOR_RADIUS,
   Vector,
   VectorPath,
   VectorPoint,
@@ -556,6 +557,9 @@ export default class PgInputPixelEditor extends HTMLElement {
   // Anchors picked in the edited path, the last picked last, see
   // getVectorNodes().
   #vectorNodes: number[] = [];
+  // Corner radius of the rectangles the rectangle tool draws, see
+  // setVectorRadius().
+  #vectorRadius = 0;
   // Shape a vector tool is drawing.
   #vectorDraft: VectorDraft | null = null;
   #vectorDrag: VectorDrag | null = null;
@@ -3181,6 +3185,18 @@ export default class PgInputPixelEditor extends HTMLElement {
   }
 
   /**
+   * Corner radius, in whole pixels, of the rectangles the rectangle tool
+   * draws from now on; 0 for square corners.
+   */
+  setVectorRadius(radius: number) {
+    this.#vectorRadius = Number.isFinite(radius) ? Math.max(0, Math.min(MAX_VECTOR_RADIUS, Math.round(radius))) : 0;
+  }
+
+  getVectorRadius() {
+    return this.#vectorRadius;
+  }
+
+  /**
    * Finish the path being drawn with the pen, as Enter does. Open unless
    * it was closed on its first anchor.
    */
@@ -3317,7 +3333,7 @@ export default class PgInputPixelEditor extends HTMLElement {
         target: null,
         shape: tool === 'line'
           ? { type: 'path', nodes: [{ point: anchor }, { point: [...anchor] }], closed: false }
-          : { type: tool, from: anchor, to: [...anchor] },
+          : { type: tool, from: anchor, to: [...anchor], ...this.#radiusOf(tool) },
       };
       this.#startVectorDrag(event, 'draw', point, -1, this.#vectorDraft.shape);
       this.#previewVectorDraft();
@@ -3529,6 +3545,17 @@ export default class PgInputPixelEditor extends HTMLElement {
   };
 
   /**
+   * A rectangle's corner radius to keep, as `{ radius }`: a shape's own, or
+   * for the rectangle tool the one set with setVectorRadius(). Else none.
+   */
+  #radiusOf(source: VectorShape | VectorTool): { radius?: number } {
+    if (source === 'rectangle') {
+      return this.#vectorRadius ? { radius: this.#vectorRadius } : {};
+    }
+    return typeof source === 'object' && source.type === 'rectangle' && source.radius ? { radius: source.radius } : {};
+  }
+
+  /**
    * The shape as a drag leaves it with the pointer at `point`: Shift locks
    * lines and handles to the angles pixel art draws cleanly, rectangles
    * and ellipses to squares and circles; Alt draws or resizes them from
@@ -3556,6 +3583,7 @@ export default class PgInputPixelEditor extends HTMLElement {
           type: before.type,
           from: this.#clampAnchor(from),
           to: this.#clampAnchor([x, y]),
+          ...this.#radiusOf(before),
         };
       }
       case 'move': {
@@ -3630,6 +3658,7 @@ export default class PgInputPixelEditor extends HTMLElement {
           type: before.type,
           from: this.#clampAnchor([Math.min(minX, maxX), Math.min(minY, maxY)]),
           to: this.#clampAnchor([Math.max(minX, maxX), Math.max(minY, maxY)]),
+          ...this.#radiusOf(before),
         };
       }
       case 'penNode':

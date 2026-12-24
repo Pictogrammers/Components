@@ -196,3 +196,65 @@ describe('pg-input-pixel-editor vector anchors', () => {
   });
 
 });
+
+describe('pg-input-pixel-editor rounded rectangles', () => {
+
+  let component: PgInputPixelEditor;
+
+  beforeAll(() => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(fakeContext);
+  });
+
+  afterAll(() => {
+    vi.restoreAllMocks();
+  });
+
+  beforeEach(async () => {
+    document.body.appendChild(document.createElement(PG_INPUT_PIXEL_EDITOR));
+    component = selectComponent<PgInputPixelEditor>(PG_INPUT_PIXEL_EDITOR);
+    await connected();
+    component.addLayer({ name: 'Layer 1', type: 'pixel' } as any);
+  });
+
+  afterEach(() => {
+    while (document.body.firstChild) {
+      document.body.removeChild(document.body.firstChild);
+    }
+  });
+
+  const client = (point: VectorPoint) => {
+    const total = component.size + component.gridSize;
+    return { clientX: point[0] * total + component.size / 2, clientY: point[1] * total + component.size / 2 };
+  };
+
+  // Pressed on `target` at a pixel, dragged to another, let go.
+  function drag(target: Element, from: VectorPoint, to: VectorPoint) {
+    target.dispatchEvent(new PointerEvent('pointerdown', {
+      ...client(from), button: 0, buttons: 1, bubbles: true, composed: true,
+    }));
+    document.dispatchEvent(new PointerEvent('pointermove', { ...client(to), buttons: 1, bubbles: true }));
+    document.dispatchEvent(new PointerEvent('pointerup', { ...client(to), bubbles: true }));
+  }
+
+  it('draws rectangles with the radius set, and keeps it when resized', () => {
+    const added: any[] = [];
+    component.addEventListener('vectoradd', (e: any) => added.push(e.detail.vector.shape));
+    component.setVectorRadius(2.2);
+    expect(component.getVectorRadius()).toBe(2);
+    component.inputModeVectorRectangle();
+    drag(component.$canvas, [1, 1], [8, 6]);
+    expect(added).toEqual([{ type: 'rectangle', from: [1, 1], to: [8, 6], radius: 2 }]);
+    const layer = component.getData().length - 1;
+    expect(component.getVectorEditing()).toBe(layer);
+    // Its bottom right corner, dragged in.
+    const corner = component.$vector.querySelector('[data-kind="box"][data-index="4"]')!;
+    drag(corner, [8, 6], [6, 5]);
+    expect(component.getLayerVector(layer)!.shape).toEqual({ type: 'rectangle', from: [1, 1], to: [6, 5], radius: 2 });
+    // Square again for the next.
+    component.setVectorRadius(0);
+    component.inputModeVectorRectangle();
+    drag(component.$canvas, [0, 8], [3, 9]);
+    expect(added[1]).toEqual({ type: 'rectangle', from: [0, 8], to: [3, 9] });
+  });
+
+});

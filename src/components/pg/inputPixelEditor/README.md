@@ -125,6 +125,7 @@ See usage for each method below.
 | `getVectorNode()` | -  | Anchor last picked in the edited path, or `null`. |
 | `getVectorNodes()` | -  | Anchors picked in the edited path, the last picked last. |
 | `setVectorNodes(indexes)` | -  | Pick anchors of the edited path, ex: all of them. |
+| `setVectorRadius(radius)` / `getVectorRadius()` | -  | Corner radius, in whole pixels, of the rectangles the rectangle tool draws; `0` (default) for square corners. |
 | `getLayerVector(index)` | -  | A vector layer's `{ shape, stroke, fill, weight, align }`, `null` for other layers. |
 | `setLayerVector(index, vector)` | -  | Change some or all of a vector layer's settings and redraw its pixels. Points are snapped. |
 | `finishVectorPath()` | -  | Finish the path the pen is drawing, as Enter does. |
@@ -394,6 +395,12 @@ this.$input.setLayerVector(1, { fill: 3, weight: 2, align: 'inner' });
 
 Shapes are `{ type: 'rectangle' | 'ellipse', from, to }` (corner pixels,
 included) or `{ type: 'path', nodes, closed }`; a line is a path of two.
+A rectangle's optional `radius` rounds its corners, in whole pixels, no
+more than half its shorter side allows. A corner covers the pixels whose
+centers are within the radius of its center, so each radius steps
+differently: 1 leaves out the corner pixel, 2 steps two then one, 3 three
+then one, one. Resizing keeps the radius; `setVectorRadius()` sets the
+rectangle tool's.
 
 The vector tools draw a new shape (and dispatch `vectoradd`):
 

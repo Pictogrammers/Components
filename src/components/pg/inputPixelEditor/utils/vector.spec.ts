@@ -9,14 +9,18 @@ import {
   VectorShape,
   clampNodesMove,
   clampShapeMove,
+  cloneShape,
   insertNode,
   isClosedShape,
+  maxRectangleRadius,
   moveHandle,
   moveNode,
   moveNodes,
   nearestOnPath,
   normalizeVector,
   pathCells,
+  rectanglePath,
+  rectangleRadius,
   removeNode,
   removeNodes,
   renderVector,
@@ -479,5 +483,101 @@ describe('stroke weight', () => {
   it('renders the fill, then the stroke over it', () => {
     const grid = renderVector({ shape: { type: 'rectangle', from: [0, 0], to: [4, 4] }, stroke: 1, fill: 2, weight: 2, align: 'inner' }, 5, 5);
     expect(grid.map((row) => row.join(''))).toEqual(['11111', '11111', '11211', '11111', '11111']);
+  });
+});
+
+describe('rounded rectangles', () => {
+  const rounded = (to: [number, number], radius: number, from: [number, number] = [0, 0]): VectorShape => (
+    { type: 'rectangle', from, to, radius }
+  );
+  const draw = (shape: VectorShape, style: { stroke?: number, fill?: number, weight?: number, align?: 'center' | 'inner' | 'outer' }, width: number, height: number) =>
+    renderVector({ shape, stroke: 0, fill: 0, ...style }, width, height).map((row) => row.join('').replace(/0/g, '.'));
+  const mirrored = (rows: string[]) => rows.map((row) => [...row].reverse().join(''));
+
+  it('keep a whole radius, rectangles only', () => {
+    expect(normalizeVector({ shape: { type: 'rectangle', from: [0, 0], to: [6, 6], radius: 2.4 } as any }).shape)
+      .toEqual({ type: 'rectangle', from: [0, 0], to: [6, 6], radius: 2 });
+    expect(normalizeVector({ shape: { type: 'rectangle', from: [0, 0], to: [6, 6], radius: 0 } as any }).shape)
+      .toEqual({ type: 'rectangle', from: [0, 0], to: [6, 6] });
+    expect(normalizeVector({ shape: { type: 'rectangle', from: [0, 0], to: [6, 6], radius: -3 } as any }).shape)
+      .toEqual({ type: 'rectangle', from: [0, 0], to: [6, 6] });
+    expect(normalizeVector({ shape: { type: 'ellipse', from: [0, 0], to: [6, 6], radius: 2 } as any }).shape)
+      .toEqual({ type: 'ellipse', from: [0, 0], to: [6, 6] });
+    // Copied and moved with it.
+    expect(cloneShape(rounded([6, 6], 2))).toEqual(rounded([6, 6], 2));
+    expect(translateShape(rounded([6, 6], 2), 1, 2)).toEqual(rounded([7, 8], 2, [1, 2]));
+  });
+
+  it('draw no larger a radius than half the shorter side allows', () => {
+    expect(maxRectangleRadius(7, 5)).toBe(2);
+    expect(maxRectangleRadius(8, 8)).toBe(3);
+    expect(maxRectangleRadius(2, 9)).toBe(0);
+    expect(rectangleRadius(rounded([6, 4], 9) as any)).toBe(2);
+    expect(rectangleRadius(rounded([6, 4], 1) as any)).toBe(1);
+    // Two pixels across: square.
+    expect(draw(rounded([1, 4], 3), { fill: 1 }, 2, 5)).toEqual(['11', '11', '11', '11', '11']);
+  });
+
+  it('step each radius differently: one, then two then one', () => {
+    expect(draw(rounded([6, 4], 1), { fill: 1 }, 7, 5)).toEqual([
+      '.11111.',
+      '1111111',
+      '1111111',
+      '1111111',
+      '.11111.',
+    ]);
+    expect(draw(rounded([6, 4], 2), { fill: 1 }, 7, 5)).toEqual([
+      '..111..',
+      '.11111.',
+      '1111111',
+      '.11111.',
+      '..111..',
+    ]);
+  });
+
+  it('outline the pixels they cover, where a corner steps three then one, one', () => {
+    const rows = draw(rounded([8, 8], 3), { stroke: 1 }, 9, 9);
+    expect(rows).toEqual([
+      '...111...',
+      '.11...11.',
+      '.1.....1.',
+      '1.......1',
+      '1.......1',
+      '1.......1',
+      '.1.....1.',
+      '.11...11.',
+      '...111...',
+    ]);
+    // The fill stays inside the stroke.
+    expect(draw(rounded([8, 8], 3), { stroke: 1, fill: 2 }, 9, 9)[1]).toBe('.1122211.');
+  });
+
+  it('stroke wide along their corners, evenly, inside or outside', () => {
+    const shape = rounded([10, 10], 4, [2, 2]);
+    const centered = draw(shape, { stroke: 1, weight: 3 }, 13, 13);
+    expect(mirrored(centered)).toEqual(centered);
+    expect([...centered].reverse()).toEqual(centered);
+    const fill = keys(shapeFillCells(shape));
+    const outline = keys(shapeCells(shape));
+    const inner = keys(vectorStrokeCells({ shape, stroke: 1, fill: 0, weight: 3, align: 'inner' }));
+    const outer = keys(vectorStrokeCells({ shape, stroke: 1, fill: 0, weight: 3, align: 'outer' }));
+    expect(inner.every((cell) => fill.includes(cell))).toBe(true);
+    expect(outer.filter((cell) => fill.includes(cell))).toEqual(outline);
+    expect(inner.length).toBeGreaterThan(outline.length);
+    expect(outer.length).toBeGreaterThan(outline.length);
+  });
+
+  it('are a path of straight sides and quarter circles', () => {
+    expect(rectanglePath({ type: 'rectangle', from: [4, 4], to: [0, 0] }).nodes.map(({ point }) => point))
+      .toEqual([[0, 0], [4, 0], [4, 4], [0, 4]]);
+    const sides = rectanglePath(rounded([8, 6], 2) as any);
+    expect(sides.closed).toBe(true);
+    expect(sides.nodes.map(({ point }) => point)).toEqual([[2, 0], [6, 0], [8, 2], [8, 4], [6, 6], [2, 6], [0, 4], [0, 2]]);
+    expect(sides.nodes[0]).toEqual({ point: [2, 0], in: [1, 0] });
+    // Curves meeting: one smooth anchor each.
+    const round = rectanglePath(rounded([4, 4], 2) as any);
+    expect(round.nodes.map(({ point }) => point)).toEqual([[2, 0], [4, 2], [2, 4], [0, 2]]);
+    expect(round.nodes.every((node) => node.smooth && node.in && node.out)).toBe(true);
+    expect(shapePathData(rounded([8, 6], 2), (point) => point)).toBe(shapePathData(sides, (point) => point));
   });
 });
