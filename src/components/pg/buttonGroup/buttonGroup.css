@@ -2,3 +2,10 @@
   display: inline-flex;
   flex-direction: row;
 }
+
+/* Their own width, unless the group is made wider (ex: display: flex, a
+   width, or stretched by its container): then they share out the room. */
+::slotted(pg-button),
+::slotted(pg-button-link) {
+  flex: 1 1 auto;
+}

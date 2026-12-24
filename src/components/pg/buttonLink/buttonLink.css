@@ -76,6 +76,14 @@
   border-bottom-left-radius: 0;
 }
 
+/* In a group: as wide as the group makes it, its content centered. */
+[part="button"].start,
+[part="button"].center,
+[part="button"].end {
+  flex: 1 1 auto;
+  justify-content: center;
+}
+
 [part="button"].active,
 [part="button"].active:hover {
   box-shadow: 0 1px 0.25rem rgba(0, 0, 0, 0.5) inset;
