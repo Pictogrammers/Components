@@ -1,7 +1,8 @@
 /**
  * Vector shapes drawn as pixels, see renderVector(). Points are in pixels
  * with whole numbers on pixel centers: anchors (and a box shape's
- * corners) sit on a pixel, curve handles on a quarter pixel. Polygons,
+ * corners) sit on a pixel, curve handles on a quarter pixel, a shape's
+ * rotation origin on a whole or half pixel (see shapeOrigin()). Polygons,
  * stars and gears keep their settings and are worked out from them, see
  * shapeOutline().
  *
@@ -44,8 +45,18 @@ export type VectorRectangle = {
   // Corner radius in whole pixels, square when left out. Drawn no larger
   // than the rectangle allows, see rectangleRadius().
   radius?: number;
+  // Where it turns about, on a whole or half pixel. Left out: the middle
+  // of its box, following its points, see shapeOrigin().
+  origin?: VectorPoint;
 };
-export type VectorEllipse = { type: 'ellipse'; from: VectorPoint; to: VectorPoint };
+export type VectorEllipse = {
+  type: 'ellipse';
+  from: VectorPoint;
+  to: VectorPoint;
+  // Where it turns about, on a whole or half pixel. Left out: the middle
+  // of its box, following its points, see shapeOrigin().
+  origin?: VectorPoint;
+};
 
 /**
  * Polygons, stars and gears keep their settings, like a rectangle's
@@ -63,6 +74,9 @@ export type VectorPolygon = {
   // Corner radius in pixels, left out for sharp corners, see shapeOutline().
   radius?: number;
   rotation?: number;
+  // Where it turns about, on a whole or half pixel. Left out: the middle
+  // of its box, following its points, see shapeOrigin().
+  origin?: VectorPoint;
 };
 export type VectorStar = {
   type: 'star';
@@ -76,6 +90,9 @@ export type VectorStar = {
   // sharp corners, see shapeOutline().
   radius?: number;
   rotation?: number;
+  // Where it turns about, on a whole or half pixel. Left out: the middle
+  // of its box, following its points, see shapeOrigin().
+  origin?: VectorPoint;
 };
 export type VectorGear = {
   type: 'gear';
@@ -88,8 +105,18 @@ export type VectorGear = {
   // A round hole in the middle, its radius percent of the gear's; 0 none.
   hole: number;
   rotation?: number;
+  // Where it turns about, on a whole or half pixel. Left out: the middle
+  // of its box, following its points, see shapeOrigin().
+  origin?: VectorPoint;
 };
-export type VectorPath = { type: 'path'; nodes: VectorNode[]; closed: boolean };
+export type VectorPath = {
+  type: 'path';
+  nodes: VectorNode[];
+  closed: boolean;
+  // Where it turns about, on a whole or half pixel. Left out: the middle
+  // of its box, following its points, see shapeOrigin().
+  origin?: VectorPoint;
+};
 
 /**
  * Shapes kept as their settings, see VectorPolygon.
@@ -190,6 +217,14 @@ export function snapHandle(value: number) {
   return Math.round(value * 4) / 4 + 0;
 }
 
+/**
+ * Nearest half pixel, for a shape's rotation origin: a pixel's center or
+ * a grid line.
+ */
+export function snapOrigin(value: number) {
+  return Math.round(value * 2) / 2 + 0;
+}
+
 function isNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
@@ -229,6 +264,12 @@ export function normalizeNode(value: unknown): VectorNode | null {
  * pixels, handles to quarter pixels. Anything invalid is an empty path.
  */
 export function normalizeShape(value: unknown): VectorShape {
+  const shape = normalizeShapeOnly(value);
+  const origin = toPoint((value as { origin?: unknown } | null)?.origin, snapOrigin);
+  return origin && shapeBounds(shape) ? withOrigin(shape, origin) : shape;
+}
+
+function normalizeShapeOnly(value: unknown): VectorShape {
   const input = value as { type?: unknown; from?: unknown; to?: unknown; radius?: unknown; nodes?: unknown; closed?: unknown } | null;
   if (input?.type === 'rectangle' || input?.type === 'ellipse') {
     const from = toPoint(input.from, snapAnchor);
@@ -350,7 +391,36 @@ export function shapeOptions(shape: VectorShape): Partial<VectorShapeOptions> {
  * A box shape between other corner pixels, its settings (and turn) kept.
  */
 export function withBox<T extends VectorBox>(shape: T, from: VectorPoint, to: VectorPoint): T {
-  return { ...shape, from: [...from], to: [...to] };
+  return { ...shape, from: [...from], to: [...to], ...(shape.origin ? { origin: [...shape.origin] } : {}) };
+}
+
+/**
+ * The shape with its rotation origin at `origin` (on the nearest half
+ * pixel), or with none (null): then it turns about the middle of its box,
+ * see shapeOrigin().
+ */
+export function withOrigin<T extends VectorShape>(shape: T, origin: VectorPoint | null | undefined): T {
+  const { origin: _, ...rest } = shape;
+  return (origin ? { ...rest, origin: [snapOrigin(origin[0]), snapOrigin(origin[1])] } : rest) as T;
+}
+
+/**
+ * Where a shape turns about when its origin is left out: the middle of
+ * its box (see shapeBounds()), so it follows as its points change. Null
+ * for an empty path.
+ */
+export function defaultOrigin(shape: VectorShape): VectorPoint | null {
+  const bounds = shapeBounds(shape);
+  if (!bounds) { return null; }
+  return [(bounds.minX + bounds.maxX) / 2 + 0, (bounds.minY + bounds.maxY) / 2 + 0];
+}
+
+/**
+ * Where a shape turns about: its origin, else the middle of its box (see
+ * defaultOrigin()). Null for an empty path.
+ */
+export function shapeOrigin(shape: VectorShape): VectorPoint | null {
+  return shape.origin ? [...shape.origin] : defaultOrigin(shape);
 }
 
 /**
@@ -361,6 +431,10 @@ export function isParametricShape(shape: VectorShape): shape is VectorParametric
 }
 
 export function cloneShape(shape: VectorShape): VectorShape {
+  return withOrigin(cloneShapeOnly(shape), shape.origin);
+}
+
+function cloneShapeOnly(shape: VectorShape): VectorShape {
   if (shape.type === 'rectangle' && shape.radius) {
     return { type: 'rectangle', from: [...shape.from], to: [...shape.to], radius: shape.radius };
   }
@@ -1469,9 +1543,14 @@ export function shapePoints(shape: VectorShape): VectorPoint[] {
 }
 
 /**
- * The shape moved by whole pixels.
+ * The shape moved by whole pixels, its rotation origin with it.
  */
 export function translateShape(shape: VectorShape, dx: number, dy: number): VectorShape {
+  const moved = translateShapeOnly(shape, dx, dy);
+  return withOrigin(moved, shape.origin ? [shape.origin[0] + dx, shape.origin[1] + dy] : null);
+}
+
+function translateShapeOnly(shape: VectorShape, dx: number, dy: number): VectorShape {
   const move = ([x, y]: VectorPoint): VectorPoint => [x + dx, y + dy];
   if (shape.type === 'rectangle' && shape.radius) {
     return { type: 'rectangle', from: move(shape.from), to: move(shape.to), radius: shape.radius };

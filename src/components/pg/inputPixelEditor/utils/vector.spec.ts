@@ -4,6 +4,9 @@ import getEllipseOutlinePixels from './getEllipseOutlinePixels';
 import getRectangleOutlinePixels from './getRectangleOutlinePixels';
 import { isPixelPerfectCorner } from './pixelPerfect';
 import {
+  defaultOrigin,
+  shapeOrigin,
+  withOrigin,
   DEFAULT_VECTOR_OPTIONS,
   VectorNode,
   VectorParametric,
@@ -18,6 +21,7 @@ import {
   maxRectangleRadius,
   moveHandle,
   moveNode,
+  reversePath,
   moveNodes,
   nearestOnPath,
   normalizeShape,
@@ -766,5 +770,42 @@ describe('polygons, stars and gears', () => {
     expect(center[1]).toBeCloseTo(4);
     expect(scale[1]).toBeCloseTo(4);
     expect(placeShape(triangle, center, scale)).toEqual(triangle);
+  });
+});
+
+describe('rotation origins', () => {
+  const path: VectorShape = { type: 'path', nodes: [{ point: [0, 0] }, { point: [4, 0] }, { point: [4, 3] }], closed: true };
+
+  it('are the middle of the box unless set, following the points', () => {
+    expect(defaultOrigin(path)).toEqual([2, 1.5]);
+    expect(shapeOrigin(path)).toEqual([2, 1.5]);
+    // A point added: the middle moves with it.
+    const wider: VectorShape = { ...path, nodes: [...(path as any).nodes, { point: [8, 3] }] } as VectorShape;
+    expect(shapeOrigin(wider)).toEqual([4, 1.5]);
+    expect(shapeOrigin({ type: 'ellipse', from: [1, 1], to: [6, 4] })).toEqual([3.5, 2.5]);
+    expect(defaultOrigin({ type: 'path', nodes: [], closed: false })).toBeNull();
+  });
+
+  it('stay where they were set, on half pixels, as points change', () => {
+    const set = withOrigin(path, [0.3, 2.8]);
+    expect(set.origin).toEqual([0.5, 3]);
+    expect(shapeOrigin(set)).toEqual([0.5, 3]);
+    expect(shapeOrigin(moveNode(set as VectorPath, 1, [9, 0]))).toEqual([0.5, 3]);
+    expect(withOrigin(set, null)).toEqual(path);
+  });
+
+  it('are kept by copies and files, and move with the shape', () => {
+    const box = withOrigin({ type: 'rectangle', from: [1, 1], to: [5, 5], radius: 2 } as VectorShape, [0, 0]);
+    expect(cloneShape(box)).toEqual(box);
+    expect(cloneShape(box).origin).not.toBe(box.origin);
+    expect(normalizeShape(JSON.parse(JSON.stringify(box)))).toEqual(box);
+    expect(normalizeShape({ type: 'star', from: [0, 0], to: [8, 8], origin: [2.2, 7.9] })).toMatchObject({ origin: [2, 8] });
+    expect(normalizeShape({ type: 'ellipse', from: [0, 0], to: [8, 8], origin: 'x' })).not.toHaveProperty('origin');
+    expect(translateShape(box, 2, -1).origin).toEqual([2, -1]);
+    expect(translateShape(path, 2, -1)).not.toHaveProperty('origin');
+    // Resized: it stays put.
+    const star = withOrigin(toolShape('star', [0, 0], [8, 8]), [1, 1]);
+    expect(withBox(star, [0, 0], [12, 12]).origin).toEqual([1, 1]);
+    expect(reversePath(withOrigin(path, [1, 1]) as VectorPath).origin).toEqual([1, 1]);
   });
 });

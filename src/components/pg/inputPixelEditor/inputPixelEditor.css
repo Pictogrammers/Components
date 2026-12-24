@@ -643,3 +643,36 @@ path.hide {
   stroke-dasharray: 3px 2px;
   pointer-events: none;
 }
+
+/*
+ * A vector's rotation origin: a ring with a cross, filled once moved from
+ * the middle of its box. Dragged on the edited vector, double-clicked to
+ * put back.
+ */
+[part="vector"] g.origin circle {
+  fill: rgba(255, 255, 255, 0.6);
+  stroke: #1B79C8;
+  stroke-width: 1.5px;
+}
+
+[part="vector"] g.origin path {
+  stroke: #1B79C8;
+  stroke-width: 1px;
+}
+
+[part="vector"] g.origin.custom circle {
+  fill: #1B79C8;
+}
+
+[part="vector"] g.origin.custom path {
+  stroke: #FFF;
+}
+
+[part="vector"] g.origin[data-kind] {
+  cursor: move;
+}
+
+[part="vector"] g.origin.draft {
+  opacity: 0.6;
+  pointer-events: none;
+}

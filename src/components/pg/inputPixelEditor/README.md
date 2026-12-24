@@ -416,6 +416,14 @@ from them, stretched to fill their box (`shapeOutline()`):
   inside its teeth. Its fill covers the hole's outline, as any shape's;
   inner and outer strokes lie in and out of the gear around the hole too.
 
+Any shape may have an `origin`: where it turns about, on a whole or half
+pixel (a pixel's center or a grid line). Left out, it is the middle of
+the shape's box (`defaultOrigin()`), so it follows as anchors are added
+or moved; `shapeOrigin()` gives either. Once set it stays put while the
+shape's points change, and moves with the shape when it is moved.
+`withOrigin(shape, point)` sets it, `null` puts it back. The editor
+doesn't turn shapes itself; the host does, about `shapeOrigin()`.
+
 A polygon's or star's optional `radius` (whole pixels, left out for sharp
 corners) rounds every corner, a star's inner ones too: a circle's arc of
 that radius touching both sides (one cubic curve), from an anchor on
@@ -453,7 +461,10 @@ and show its handles; Shift or Ctrl (Cmd) + click an anchor picks it too,
 or unpicks it, and Ctrl (Cmd) + A picks them all; dragging past a path
 (not on another shape) picks its anchors in a box, Shift or Ctrl adding
 them to those picked (a click there acts as it would anyway); dragging a
-picked anchor moves every picked one; Alt+click an anchor toggles corner and smooth;
+picked anchor moves every picked one; drag the origin (a ring with a
+cross, filled once set) to set where the shape turns about, on half
+pixels, dropping it on (or half a pixel from) the middle of its box, or
+double-clicking it, puts it back; Alt+click an anchor toggles corner and smooth;
 Alt+drag a handle breaks the mirror; drag inside the shape (cursor) to
 move it by whole pixels. Arrow keys nudge the picked anchors or the shape
 (Shift for 10), Delete removes the picked anchors (else, or when fewer

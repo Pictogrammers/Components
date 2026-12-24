@@ -132,6 +132,42 @@ describe('pg-input-pixel-editor vector anchors', () => {
     expect(component.getVectorEditing()).toBe(layer);
   });
 
+  it('drags where the shape turns about, double-click putting it back in the middle', () => {
+    const changes: any[] = [];
+    component.addEventListener('vectorchange', (e: any) => changes.push(e.detail.vector.shape.origin));
+    const marker = () => component.$vector.querySelector('[data-kind="origin"]') as SVGElement;
+    const shape = () => component.getLayerVector(layer)!.shape;
+    // The middle of its box, following its anchors.
+    expect(marker()).not.toBeNull();
+    expect(marker().classList.contains('custom')).toBe(false);
+    press(1, {}, [7, 1]);
+    expect(shape().origin).toBeUndefined();
+    // Dragged: kept there as anchors move, on half pixels.
+    const drag = (to: VectorPoint, from: VectorPoint = [4, 3]) => {
+      marker().dispatchEvent(new PointerEvent('pointerdown', { ...client(from), button: 0, buttons: 1, bubbles: true, composed: true }));
+      document.dispatchEvent(new PointerEvent('pointermove', { ...client(to), buttons: 1, bubbles: true }));
+      document.dispatchEvent(new PointerEvent('pointerup', { ...client(to), bubbles: true }));
+    };
+    drag([1, 5]);
+    expect(shape().origin).toEqual([1, 5]);
+    expect(marker().classList.contains('custom')).toBe(true);
+    expect(changes).toEqual([undefined, [1, 5]]);
+    press(2, {}, [8, 8]);
+    expect(shape().origin).toEqual([1, 5]);
+    // Moved with the shape (no anchor picked).
+    key('Escape');
+    key('ArrowRight');
+    expect(shape().origin).toEqual([2, 5]);
+    // Double-clicked: back in the middle.
+    marker().dispatchEvent(new MouseEvent('dblclick', { bubbles: true, composed: true }));
+    expect(shape().origin).toBeUndefined();
+    // Dropped on (or half a pixel from) the middle, now 5.5, 4.5: none.
+    drag([0, 0]);
+    expect(shape().origin).toEqual([0, 0]);
+    drag([5, 4], [0, 0]);
+    expect(shape().origin).toBeUndefined();
+  });
+
   it('draws on from the first anchor too, the path then running from its other end', () => {
     press(0);
     marquee([1, 0], [1, 0]);

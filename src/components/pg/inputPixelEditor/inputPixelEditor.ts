@@ -81,6 +81,10 @@ import {
   vectorNudge,
   withBox,
   VectorShapeOptions,
+  defaultOrigin,
+  shapeOrigin,
+  snapOrigin,
+  withOrigin,
 } from './utils/vector';
 import {
   Reference,
@@ -193,10 +197,11 @@ type VectorDraft = {
 
 // Dragging with the vector tools: drawing a new shape (`draw`), the pen
 // pulling out a new anchor's handles (`penNode`, `penClose` on the first
-// one), or changing the edited layer: moving it, an anchor, a handle or a
-// rectangle's or ellipse's side or corner (`box`).
+// one), or changing the edited layer: moving it, an anchor, a handle, a
+// rectangle's or ellipse's side or corner (`box`), or where it turns
+// about (`origin`).
 type VectorDrag = {
-  kind: 'draw' | 'penNode' | 'penClose' | 'move' | 'anchor' | 'in' | 'out' | 'box' | 'marquee';
+  kind: 'draw' | 'penNode' | 'penClose' | 'move' | 'anchor' | 'in' | 'out' | 'box' | 'marquee' | 'origin';
   pointerId: number;
   // Pointer position when pressed, in pixels.
   start: VectorPoint;
@@ -651,6 +656,7 @@ export default class PgInputPixelEditor extends HTMLElement {
     this.$patternOrigin.addEventListener('keydown', (e) => this.#handleFillHandleKey(e, 'offset'));
     // Vector anchors, handles and corners, see editVector().
     this.$vector.addEventListener('pointerdown', this.#handleVectorHandleDown);
+    this.$vector.addEventListener('dblclick', this.#handleVectorDoubleClick);
     // Reference box sides and corners, see editReference().
     this.$reference.addEventListener('pointerdown', this.#handleReferenceHandleDown);
     this.$wrapper.addEventListener('paste', async (e: any) => {
@@ -3524,7 +3530,7 @@ export default class PgInputPixelEditor extends HTMLElement {
     event.stopPropagation();
     this.$wrapper.focus({ preventScroll: true });
     if (!this.#canEditVector()) { return; }
-    const kind = target.dataset.kind as 'anchor' | 'in' | 'out' | 'box';
+    const kind = target.dataset.kind as 'anchor' | 'in' | 'out' | 'box' | 'origin';
     const index = Number(target.dataset.index);
     const point = this.#vectorPointAt(event);
     if (kind === 'anchor' && shape.type === 'path') {
@@ -3598,6 +3604,22 @@ export default class PgInputPixelEditor extends HTMLElement {
     this.#previewVectorDraft();
     this.dispatchEvent(new CustomEvent('inputmodechange', { detail: { mode: 'vectorPen' } }));
   }
+
+  /**
+   * A double-click on the edited vector's origin puts it back in the
+   * middle of its box, following its points again.
+   */
+  #handleVectorDoubleClick = (event: MouseEvent) => {
+    const target = (event.target as Element).closest?.('[data-kind="origin"]');
+    const layer = this.#vectorLayer;
+    const shape = layer?.vector?.shape;
+    if (!target || !layer || !shape?.origin || !this.#canEditVector()) { return; }
+    event.preventDefault();
+    event.stopPropagation();
+    layer.vector!.shape = withOrigin(shape, null);
+    this.#renderVectorEdit();
+    this.#dispatchVectorChange(this.#layers.indexOf(layer));
+  };
 
   #startVectorDrag(event: PointerEvent, kind: VectorDrag['kind'], start: VectorPoint, index: number, shape: VectorShape) {
     this.#clearHover();
@@ -3703,6 +3725,15 @@ export default class PgInputPixelEditor extends HTMLElement {
         // The other picked anchors move as far, as long as all stay on.
         const [dx, dy] = clampNodesMove(before, drag.nodes, to[0] - node.point[0], to[1] - node.point[1], this.width, this.height);
         return moveNodes(before, drag.nodes, dx, dy);
+      }
+      case 'origin': {
+        // On a pixel's center or a grid line, on the frame. Back on (or
+        // next to) the middle of its box: none, following its points.
+        const clamp = (value: number, size: number) => Math.max(-0.5, Math.min(size - 0.5, value));
+        const point_: VectorPoint = [snapOrigin(clamp(point[0], this.width)), snapOrigin(clamp(point[1], this.height))];
+        const middle = defaultOrigin(before);
+        const atMiddle = !!middle && Math.abs(point_[0] - middle[0]) <= 0.5 && Math.abs(point_[1] - middle[1]) <= 0.5;
+        return withOrigin(before, atMiddle ? null : point_);
       }
       case 'in':
       case 'out': {
@@ -4103,11 +4134,27 @@ export default class PgInputPixelEditor extends HTMLElement {
       const [x, y] = place(point);
       parts.push(`<circle class="curve-handle" ${attributes} cx="${number(x)}" cy="${number(y)}" r="4"/>`);
     };
+    // Where the shape turns about: a ring with a cross, filled once moved
+    // from the middle of its box. The edited vector's can be dragged.
+    const origin = (shape: VectorShape, attributes: string, className: string) => {
+      const point = shapeOrigin(shape);
+      if (!point) { return; }
+      const [x, y] = place(point);
+      const at = (dx: number, dy: number) => `${number(x + dx)}`.concat(' ', `${number(y + dy)}`);
+      parts.push(
+        `<g class="${className}${shape.origin ? ' custom' : ''}" ${attributes}>`,
+        `<circle cx="${number(x)}" cy="${number(y)}" r="5"/>`,
+        `<path d="M${at(-8, 0)}H${number(x + 8)}M${at(0, -8)}V${number(y + 8)}"/>`,
+        '</g>',
+      );
+    };
     const editing = vector && !(draft && draft.target === layer);
     if (editing) {
       const shape = vector.shape;
       nudge = vectorNudge(vector);
       outline(shape, 'outline');
+      // Under the anchors, which win where they meet.
+      origin(shape, 'data-kind="origin" data-index="0"', 'origin');
       const marquee = this.#vectorDrag?.kind === 'marquee' && this.#vectorDrag.moved ? this.#vectorDrag : null;
       if (marquee?.to) {
         const [x1, y1] = place(marquee.start);
@@ -4168,6 +4215,10 @@ export default class PgInputPixelEditor extends HTMLElement {
       const shape = draft.shape;
       nudge = draft.target?.vector ? vectorNudge(draft.target.vector) : 0;
       outline(shape, 'outline draft');
+      // Following the points added, unless moved before.
+      if (shape.type !== 'path' || shape.nodes.length > 1) {
+        origin(shape, '', 'origin draft');
+      }
       if (shape.type === 'path') {
         const last = shape.nodes[shape.nodes.length - 1];
         // The pen's next segment, to the pointer.
