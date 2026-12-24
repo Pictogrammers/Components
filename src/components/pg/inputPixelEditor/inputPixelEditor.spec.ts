@@ -150,7 +150,7 @@ describe('pg-input-pixel-editor vector anchors', () => {
     expect(points()).toHaveLength(4);
   });
 
-  // Pressed on the canvas past the path, dragged, let go.
+  // Pressed on the canvas, dragged, let go.
   function marquee(from: VectorPoint, to: VectorPoint, keys: PointerEventInit = {}) {
     component.$canvas.dispatchEvent(new PointerEvent('pointerdown', {
       ...client(from), button: 0, buttons: 1, bubbles: true, composed: true, ...keys,
@@ -184,6 +184,39 @@ describe('pg-input-pixel-editor vector anchors', () => {
     marquee([8, 8], [8, 8]);
     expect(picked).toEqual([null]);
     expect(component.getVectorNodes()).toEqual([0]);
+  });
+
+  it('picks anchors in a box dragged inside the path, and moves it only by its outline', () => {
+    const picked: any[] = [];
+    component.addEventListener('selectlayer', (e: any) => picked.push(e.detail.index));
+    marquee([3, 3], [6, 6]);
+    expect(component.getVectorNodes()).toEqual([2]);
+    expect(points()).toEqual([[1, 1], [5, 1], [5, 5], [1, 5]]);
+    // Clicked inside, on nothing: the anchors are dropped.
+    marquee([3, 3], [3, 3]);
+    expect(component.getVectorNodes()).toEqual([]);
+    expect(picked).toEqual([]);
+    // On the outline: the path moves.
+    marquee([3, 1], [3, 2]);
+    expect(points()).toEqual([[1, 2], [5, 2], [5, 6], [1, 6]]);
+  });
+
+  it('drags a path from inside it on the press that picks it', () => {
+    component.addEventListener('selectlayer', (e: any) => component.editVector(e.detail.index));
+    component.addLayer({
+      name: 'Square',
+      type: 'vector',
+      vector: {
+        shape: { type: 'path', nodes: [{ point: [8, 1] }, { point: [12, 1] }, { point: [12, 5] }, { point: [8, 5] }], closed: true },
+        stroke: 1,
+        fill: 1,
+      },
+    } as any);
+    const square = component.getData().length - 1;
+    marquee([10, 3], [10, 4]);
+    expect(component.getVectorEditing()).toBe(square);
+    const shape = component.getLayerVector(square)!.shape;
+    expect(shape.type === 'path' && shape.nodes.map((node) => node.point)).toEqual([[8, 2], [12, 2], [12, 6], [8, 6]]);
   });
 
   it('unpicks the anchors with Escape before it stops editing', () => {

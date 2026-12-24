@@ -71,6 +71,7 @@ import {
   snapVectorAngle,
   toggleSmooth,
   translateShape,
+  vectorAlign,
   vectorBounds,
   vectorNudge,
 } from './utils/vector';
@@ -3342,6 +3343,7 @@ export default class PgInputPixelEditor extends HTMLElement {
     if (this.#inputMode !== InputMode.Cursor) { return false; }
     // Pressed on a vector layer that isn't edited: pick it (the host then
     // edits it), and the same press can drag it.
+    let picked = false;
     if (!this.#isOnVector(point)) {
       const [x, y] = this.#getCell(event);
       const index = this.getLayerAt(x, y);
@@ -3350,15 +3352,8 @@ export default class PgInputPixelEditor extends HTMLElement {
       // anchors in a box (Shift or Ctrl add to them), a click acts as it
       // would without it.
       if (!layer?.vector && this.#vectorLayer?.vector?.shape.type === 'path' && this.#canEditVector()) {
-        event.preventDefault();
-        this.$wrapper.focus({ preventScroll: true });
         const additive = event.shiftKey || event.ctrlKey || event.metaKey;
-        this.#startVectorDrag(event, 'marquee', point, -1, this.#vectorLayer.vector.shape);
-        const drag = this.#vectorDrag!;
-        drag.nodes = additive ? [...this.#vectorNodes] : [];
-        drag.to = point;
-        drag.startClient = [event.clientX, event.clientY];
-        drag.click = additive ? null : { color: this.getColorAt(x, y), index };
+        this.#startMarquee(event, point, additive ? null : { color: this.getColorAt(x, y), index });
         return true;
       }
       if (!layer?.vector || layer === this.#vectorLayer) { return false; }
@@ -3366,17 +3361,70 @@ export default class PgInputPixelEditor extends HTMLElement {
         detail: { color: this.getColorAt(x, y), index },
       }));
       if (this.#vectorLayer !== layer) { return true; }
+      picked = true;
     }
     if (!this.#canEditVector()) { return !!this.#vectorLayer && this.#isOnVector(point); }
+    const additive = event.shiftKey || event.ctrlKey || event.metaKey;
+    // A path being edited is dragged by its outline: elsewhere in its box a
+    // drag picks its anchors in a box, as past it. A click there drops the
+    // anchors picked, or picks a layer drawn there below it. The press
+    // that picks a path can drag it from anywhere on it.
+    if (!picked && !this.#isNearOutline(point)) {
+      const [x, y] = this.#getCell(event);
+      const index = this.getLayerAt(x, y);
+      const below = index !== null && this.#layers[index] !== this.#vectorLayer;
+      if (!additive) { this.#vectorNodes = []; }
+      this.#startMarquee(event, point, !additive && below ? { color: this.getColorAt(x, y), index } : null);
+      this.#renderVectorEdit();
+      return true;
+    }
     event.preventDefault();
     this.$wrapper.focus({ preventScroll: true });
     // Shift or Ctrl keep the anchors picked, as they add to it on anchors.
-    if (!event.shiftKey && !event.ctrlKey && !event.metaKey) {
+    if (!additive) {
       this.#vectorNodes = [];
     }
     this.#startVectorDrag(event, 'move', point, -1, this.#vectorLayer!.vector!.shape);
     this.#renderVectorEdit();
     return true;
+  }
+
+  /**
+   * Start picking the edited path's anchors in a box from `point`, adding
+   * to those picked with Shift or Ctrl. `click` is the `selectlayer` a
+   * click (no drag) makes, if any.
+   */
+  #startMarquee(event: PointerEvent, point: VectorPoint, click: { color: number; index: number | null } | null) {
+    event.preventDefault();
+    this.$wrapper.focus({ preventScroll: true });
+    const additive = event.shiftKey || event.ctrlKey || event.metaKey;
+    this.#startVectorDrag(event, 'marquee', point, -1, this.#vectorLayer!.vector!.shape);
+    const drag = this.#vectorDrag!;
+    drag.nodes = additive ? [...this.#vectorNodes] : [];
+    drag.to = point;
+    drag.startClient = [event.clientX, event.clientY];
+    drag.click = click;
+  }
+
+  /**
+   * Whether a point is close enough to the edited vector's outline to drag
+   * it by: on its stroke, or a few screen pixels from its path. Always for
+   * rectangles and ellipses, which have no anchors to pick in a box.
+   */
+  #isNearOutline(point: VectorPoint) {
+    const vector = this.#vectorLayer?.vector;
+    if (!vector) { return false; }
+    const { shape } = vector;
+    if (shape.type !== 'path') { return true; }
+    const weight = vector.stroke ? vector.weight ?? 1 : 1;
+    const stroke = vectorAlign(vector) === 'center' ? weight / 2 : weight - 0.5;
+    const reach = Math.max(1, 6 / (this.size + this.gridSize), stroke + 0.5);
+    if (shape.nodes.length === 1) {
+      const [x, y] = shape.nodes[0].point;
+      return Math.hypot(point[0] - x, point[1] - y) <= reach;
+    }
+    const nearest = nearestOnPath(shape, point);
+    return !!nearest && nearest.distance <= reach;
   }
 
   /**
