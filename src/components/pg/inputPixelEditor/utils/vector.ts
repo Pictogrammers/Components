@@ -1899,22 +1899,42 @@ function translateShapeOnly(shape: VectorShape, dx: number, dy: number): VectorS
 }
 
 /**
- * How far (dx, dy) a shape can move and keep every point inside
- * 0..width - 1 and 0..height - 1, the nearest to the asked move. Handles
- * may sit up to half a pixel past the edge pixels. A shape already past
- * an edge (ex: a mirrored handle) can always stay where it is.
+ * How far past a frame's edges, in pixels, vector points may go (see
+ * vectorArea()): its longer side, at least 16. A shape past the edges
+ * draws only its pixels on the frame; the limit keeps one dragged far off
+ * cheap to draw.
+ */
+export function vectorReach(width: number, height: number) {
+  return Math.max(16, width, height);
+}
+
+/**
+ * Where vector anchors (and a box shape's corners) may sit on a frame of
+ * `width` by `height`: past each edge by vectorReach(). Handles and a
+ * rotation origin may go half a pixel further.
+ */
+export function vectorArea(width: number, height: number): { minX: number; minY: number; maxX: number; maxY: number } {
+  const reach = vectorReach(width, height);
+  return { minX: -reach, minY: -reach, maxX: width - 1 + reach, maxY: height - 1 + reach };
+}
+
+/**
+ * How far (dx, dy) a shape can move and keep every point in vectorArea(),
+ * the nearest to the asked move. Handles may sit up to half a pixel past
+ * it. A shape already past it can always stay where it is.
  */
 export function clampShapeMove(shape: VectorShape, dx: number, dy: number, width: number, height: number): VectorPoint {
   const points = shapePoints(shape);
   if (points.length === 0) { return [dx, dy]; }
+  const area = vectorArea(width, height);
   const minX = Math.min(...points.map(([x]) => x));
   const maxX = Math.max(...points.map(([x]) => x));
   const minY = Math.min(...points.map(([, y]) => y));
   const maxY = Math.max(...points.map(([, y]) => y));
   const clamp = (value: number, min: number, max: number) => Math.max(Math.min(0, min), Math.min(Math.max(0, max), value)) + 0;
   return [
-    clamp(dx, Math.ceil(-0.5 - minX), Math.floor(width - 0.5 - maxX)),
-    clamp(dy, Math.ceil(-0.5 - minY), Math.floor(height - 0.5 - maxY)),
+    clamp(dx, Math.ceil(area.minX - 0.5 - minX), Math.floor(area.maxX + 0.5 - maxX)),
+    clamp(dy, Math.ceil(area.minY - 0.5 - minY), Math.floor(area.maxY + 0.5 - maxY)),
   ];
 }
 
@@ -1949,19 +1969,20 @@ export function moveNodes(shape: VectorPath, indexes: number[], dx: number, dy: 
 }
 
 /**
- * How far (dx, dy) some of a path's anchors can move and all stay on
- * pixels 0..width - 1 and 0..height - 1, the nearest to the asked move.
+ * How far (dx, dy) some of a path's anchors can move and all stay in
+ * vectorArea(), the nearest to the asked move.
  */
 export function clampNodesMove(shape: VectorPath, indexes: number[], dx: number, dy: number, width: number, height: number): VectorPoint {
   const points = indexes.map((index) => shape.nodes[index]?.point).filter((point): point is VectorPoint => !!point);
   if (points.length === 0) { return [0, 0]; }
+  const area = vectorArea(width, height);
   const minX = Math.min(...points.map(([x]) => x));
   const maxX = Math.max(...points.map(([x]) => x));
   const minY = Math.min(...points.map(([, y]) => y));
   const maxY = Math.max(...points.map(([, y]) => y));
   return [
-    Math.max(-minX, Math.min(width - 1 - maxX, dx)) + 0,
-    Math.max(-minY, Math.min(height - 1 - maxY, dy)) + 0,
+    Math.max(area.minX - minX, Math.min(area.maxX - maxX, dx)) + 0,
+    Math.max(area.minY - minY, Math.min(area.maxY - maxY, dy)) + 0,
   ];
 }
 

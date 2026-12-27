@@ -143,7 +143,7 @@ See usage for each method below.
 | `flattenLayers(layerIndexes)` | -      | Flatten layers (not yet implemented). |
 | `getColor(index)` | -     | Get color by index. |
 | `getColors()` | -    | Get all colors. |
-| `getColorAt(x, y)` | -    | Get the export color index at a coordinate. |
+| `getColorAt(x, y)` | -    | Get the export color index at a coordinate, `0` off the canvas. |
 | `getLayerAt(x, y)` | -    | Index of the topmost visible layer with a color at a coordinate, or `null` (hidden layers are skipped). In cursor input mode a press reports it as `selectlayer`. |
 | `getLayerColorIndexes(layerIndex?)` | -  | Get unique color indexes on selected (or given) layer. |
 | `getLayerPaths()` | -  | Get SVG path strings per color per layer. |
@@ -162,6 +162,10 @@ See usage for each method below.
 | `getSymmetry()` | -  | Current symmetry mode. |
 | `setPixelPerfect(on)` / `getPixelPerfect()` | -  | Pixel perfect pencil and eraser strokes: the corner of each L a freehand line makes is left out, so the line stays one pixel wide. Off by default. |
 | `cancelStroke()` | -  | Stop the stroke being drawn and put back every pixel it changed, ex: when a second finger turns a touch into a pinch. |
+| `pointerDown(event)` | -  | Handle a press the host got outside the canvas (ex: on the space around it) as if it was on the canvas, its x, y past the edge. Returns `true` when taken, `false` to leave it to the host (ex: to deselect). See [Presses Outside the Canvas](#presses-outside-the-canvas). |
+| `isStroking()` | -  | Whether a freehand stroke (pencil, eraser, stamp) is being drawn. |
+| `endStroke()` | -  | End the freehand stroke being drawn, keeping what it painted, as if released, ex: the pointer went on to draw in another editor. |
+| `isDrawingPath()` | -  | Whether the pen is drawing a path: its next anchor can go past the edge, so pass presses from outside to this editor first. |
 | `setOnionSkins(skins)` | -  | Faint images drawn under the pixels, ex: the frames before and after this one in an animation. Each `{ grid, tint?, opacity? }`: color indexes at the editor's size, an optional `[r, g, b]` mixed into each color, and an opacity (default `0.3`). Pass `[]` to remove them. |
 | `setGuides(guides)` / `getGuides()` | -  | Guides relative to an edge, `{ edge: 'top' \| 'right' \| 'bottom' \| 'left', offset, slice? }[]`. See [Grid](#grid). |
 | `addGuide(edge, offset)` | -  | Add a guide. Returns its index, or `-1` when invalid. |
@@ -503,6 +507,51 @@ move it by whole pixels. Arrow keys nudge the picked anchors or the shape
 (Shift for 10), Delete removes the picked anchors (else, or when fewer
 than two would be left, dispatches `vectordelete`), Escape puts back a
 drag, unpicks the anchors, then stops editing. `removeColor()` and `moveColor()` keep a vector's colors.
+
+Points can be past the canvas edge: only the part of a shape on the
+canvas is drawn. Anchors, corners and the origin reach as far as the
+canvas is wide or high (at least 16 pixels) past each edge, curve
+handles half a pixel more; `vectorArea(width, height)` gives that box
+and `vectorReach()` the distance. Dragging, nudging and drawing stop
+there. Anchors and handles past the edge are shown and can be dragged;
+the host passes on presses on a shape's outline past the edge, see
+below.
+
+### Presses Outside the Canvas
+
+The editor only gets presses on itself. A host showing space around it
+(ex: a canvas of frames) passes presses there to `pointerDown(event)`,
+which handles them as if past the canvas edge, `event`'s `clientX`,
+`clientY` giving the cell (negative, or past `width` and `height`):
+
+- The vector tools: a new shape starts there, the pen puts its anchor
+  there.
+- The cursor: only on (or next to) the edited vector's box, which it
+  drags, or picks the path's anchors in a box from, as on the canvas.
+  Elsewhere `false`.
+- Pencil, eraser, stamp, line, rectangle and ellipse: the stroke or shape
+  starts there and draws where it comes onto the canvas. Not with Alt
+  (it picks a color).
+- Box, ellipse and lasso select: the selection starts there.
+- Never fill, eyedropper, magic wand, gradient, pattern or reference,
+  which need a pixel, nor a locked or hidden layer, or while grid editing.
+
+A freehand stroke can go on in another editor: while `isStroking()`,
+call `endStroke()` on this one and `pointerDown()` on the other with
+the pointer's last position, then its `handlePointerMove()` with the
+current one, so the stroke comes in from its edge. Each editor's part is
+its own `change`. While `isDrawingPath()`, pass presses outside to the
+editor drawing the path. The pen's next segment follows the pointer
+outside the canvas too.
+
+```typescript
+grid.addEventListener('pointerdown', (event) => {
+  if (event.target === grid && editor.pointerDown(event)) {
+    // Taken: don't start a selection box.
+    event.stopPropagation();
+  }
+});
+```
 
 ### Snapping
 

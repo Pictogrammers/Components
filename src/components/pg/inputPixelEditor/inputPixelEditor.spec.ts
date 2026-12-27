@@ -201,13 +201,16 @@ describe('pg-input-pixel-editor vector anchors', () => {
     expect(points()).toEqual([[1, 5], [5, 5], [5, 1], [1, 1], [1, 0]]);
   });
 
-  it('nudges the picked anchors with the arrow keys, as far as all stay on', () => {
+  it('nudges the picked anchors with the arrow keys, as far as all stay in reach', () => {
     component.setVectorNodes([0, 3]);
     key('ArrowRight');
     expect(points()).toEqual([[2, 1], [5, 1], [5, 5], [2, 5]]);
     key('ArrowUp', { shiftKey: true });
-    // Up 1 of 10: anchor 0 is then on the top row.
-    expect(points()).toEqual([[2, 0], [5, 1], [5, 5], [2, 4]]);
+    // Past the edge too.
+    expect(points()).toEqual([[2, -9], [5, 1], [5, 5], [2, -5]]);
+    key('ArrowUp', { shiftKey: true });
+    // Up 7 of 10: anchor 0 is then 16 pixels above the canvas, its reach.
+    expect(points()).toEqual([[2, -16], [5, 1], [5, 5], [2, -12]]);
   });
 
   it('drags the picked anchors together', () => {
@@ -540,4 +543,154 @@ describe('pg-input-pixel-editor clipped layers', () => {
     component.updateLayer(base + 1, { hidden: true });
     expect(component.getColorAt(4, 7)).toBe(0);
   });
+});
+
+describe('pg-input-pixel-editor past the canvas edge', () => {
+
+  let component: PgInputPixelEditor;
+
+  beforeAll(() => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(fakeContext);
+  });
+
+  afterAll(() => {
+    vi.restoreAllMocks();
+  });
+
+  beforeEach(async () => {
+    document.body.appendChild(document.createElement(PG_INPUT_PIXEL_EDITOR));
+    component = selectComponent<PgInputPixelEditor>(PG_INPUT_PIXEL_EDITOR);
+    await connected();
+  });
+
+  afterEach(() => {
+    while (document.body.firstChild) {
+      document.body.removeChild(document.body.firstChild);
+    }
+  });
+
+  // The canvas sits at 0, 0 here: negative pixels are left of or above it.
+  const client = (point: VectorPoint) => {
+    const total = component.size + component.gridSize;
+    return { clientX: point[0] * total + component.size / 2, clientY: point[1] * total + component.size / 2 };
+  };
+  const down = (point: VectorPoint, keys: PointerEventInit = {}) => new PointerEvent('pointerdown', {
+    ...client(point), button: 0, buttons: 1, bubbles: true, composed: true, ...keys,
+  });
+  const move = (point: VectorPoint) => {
+    document.dispatchEvent(new PointerEvent('pointermove', { ...client(point), buttons: 1, bubbles: true }));
+  };
+  const up = (point: VectorPoint) => {
+    document.dispatchEvent(new PointerEvent('pointerup', { ...client(point), bubbles: true }));
+  };
+
+  function addPath(points: VectorPoint[]) {
+    component.addLayer({
+      name: 'Path',
+      type: 'vector',
+      vector: { shape: { type: 'path', nodes: points.map((point) => ({ point })), closed: false }, stroke: 1, fill: 0 },
+    } as any);
+    const layer = component.getData().length - 1;
+    component.editVector(layer);
+    return layer;
+  }
+
+  const nodes = (layer: number) => {
+    const shape = component.getLayerVector(layer)!.shape;
+    return shape.type === 'path' ? shape.nodes.map((node) => node.point) : [];
+  };
+
+  it('drags anchors past the edge, as far as the reach of the canvas', () => {
+    component.inputModeCursor();
+    const layer = addPath([[1, 1], [5, 1], [5, 5]]);
+    const anchor = () => component.$vector.querySelector('[data-kind="anchor"][data-index="1"]')!;
+    anchor().dispatchEvent(down([5, 1]));
+    move([12, -3]);
+    up([12, -3]);
+    expect(nodes(layer)[1]).toEqual([12, -3]);
+    // A 10 by 10 canvas reaches 16 pixels past each edge.
+    anchor().dispatchEvent(down([12, -3]));
+    move([60, -60]);
+    up([60, -60]);
+    expect(nodes(layer)[1]).toEqual([25, -16]);
+    // Only the part on the canvas is drawn.
+    expect(component.getLayerAt(1, 1)).toBe(layer);
+  });
+
+  it('takes presses from outside for the pen, the anchors put where they are', () => {
+    const added: any[] = [];
+    component.addEventListener('vectoradd', (e: any) => added.push(e.detail.vector.shape));
+    component.addLayer({ name: 'Layer 1', type: 'pixel' } as any);
+    component.inputModeVectorPen();
+    expect(component.pointerDown(down([-3, -2]))).toBe(true);
+    up([-3, -2]);
+    component.$canvas.dispatchEvent(down([4, 4]));
+    up([4, 4]);
+    expect(component.pointerDown(down([14, 4]))).toBe(true);
+    up([14, 4]);
+    component.finishVectorPath();
+    expect(added).toEqual([{ type: 'path', nodes: [{ point: [-3, -2] }, { point: [4, 4] }, { point: [14, 4] }], closed: false }]);
+  });
+
+  it('draws shapes started outside', () => {
+    const added: any[] = [];
+    component.addEventListener('vectoradd', (e: any) => added.push(e.detail.vector.shape));
+    component.addLayer({ name: 'Layer 1', type: 'pixel' } as any);
+    component.inputModeVectorRectangle();
+    expect(component.pointerDown(down([-4, -4]))).toBe(true);
+    move([3, 2]);
+    up([3, 2]);
+    expect(added).toEqual([{ type: 'rectangle', from: [-4, -4], to: [3, 2] }]);
+  });
+
+  it('takes the cursor outside only on the edited vector', () => {
+    component.inputModeCursor();
+    const layer = addPath([[-4, 1], [5, 1], [5, 5]]);
+    // Away from it: left to the host (ex: to deselect).
+    expect(component.pointerDown(down([-8, 8]))).toBe(false);
+    expect(component.pointerDown(down([3, -6]))).toBe(false);
+    // On its outline past the edge: dragged.
+    expect(component.pointerDown(down([-2, 1]))).toBe(true);
+    move([-1, 3]);
+    up([-1, 3]);
+    expect(nodes(layer)).toEqual([[-3, 3], [6, 3], [6, 7]]);
+    // Locked: never.
+    component.updateLayer(layer, { locked: true } as any);
+    expect(component.pointerDown(down([-2, 3]))).toBe(false);
+  });
+
+  it('strokes the pencil from outside onto the canvas, and ends it when asked', () => {
+    component.addLayer({ name: 'Layer 1', type: 'pixel' } as any);
+    const layer = component.getData().length - 1;
+    component.selectLayers([layer]);
+    component.inputModePixel();
+    expect(component.pointerDown(down([-3, 2]))).toBe(true);
+    expect(component.isStroking()).toBe(true);
+    move([2, 2]);
+    expect([0, 1, 2].map((x) => component.getColorAt(x, 2))).toEqual([1, 1, 1]);
+    component.endStroke();
+    expect(component.isStroking()).toBe(false);
+    // Kept, and the rest of the drag draws nothing.
+    move([5, 2]);
+    up([5, 2]);
+    expect(component.getColorAt(2, 2)).toBe(1);
+    expect(component.getColorAt(4, 2)).toBe(0);
+    // Off the canvas cells read as empty.
+    expect(component.getColorAt(-1, 2)).toBe(0);
+    expect(component.getColorAt(2, 12)).toBe(0);
+  });
+
+  it('leaves presses to the host for tools that need a pixel', () => {
+    component.addLayer({ name: 'Layer 1', type: 'pixel' } as any);
+    for (const mode of ['inputModeFill', 'inputModeEyedropper', 'inputModeSelectMagicWand', 'inputModeCursor'] as const) {
+      component[mode]();
+      expect(component.pointerDown(down([-2, 3]))).toBe(false);
+    }
+    // Alt picks a color with the pencil.
+    component.inputModePixel();
+    expect(component.pointerDown(down([-2, 3], { altKey: true }))).toBe(false);
+    expect(component.pointerDown(down([-2, 3]))).toBe(true);
+    up([-2, 3]);
+  });
+
 });

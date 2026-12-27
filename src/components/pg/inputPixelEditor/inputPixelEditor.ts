@@ -53,6 +53,7 @@ import {
   VectorShape,
   clampShapeMove,
   shapeBounds,
+  vectorArea,
   cloneShape,
   cloneVector,
   insertNode,
@@ -699,6 +700,7 @@ export default class PgInputPixelEditor extends HTMLElement {
   }
 
   disconnectedCallback() {
+    this.#syncDraftHover();
     // Back on the page in grid editing: listen again.
     if (this.#gridEditing) {
       this.#cancelGridDrag();
@@ -1473,9 +1475,12 @@ export default class PgInputPixelEditor extends HTMLElement {
     const totalSize = this.size + this.gridSize;
     let newX = Math.floor((event.clientX - rect.left) / totalSize);
     let newY = Math.floor((event.clientY - rect.top) / totalSize);
-    if (newX === this.#x && newY === this.#y) { return; }
-    if (newX >= this.width) { newX = this.width - 1; }
-    if (newY >= this.height) { newY = this.height - 1; }
+    // On the canvas the last row and column end at its edge (the grid gap
+    // past them); a press from outside keeps its cell.
+    if (!this.#outsidePress) {
+      if (newX >= this.width) { newX = this.width - 1; }
+      if (newY >= this.height) { newY = this.height - 1; }
+    }
     this.#isPressed = true;
     this.#clearHover();
     // Every pixel the stroke changes, see cancelStroke().
@@ -1484,7 +1489,7 @@ export default class PgInputPixelEditor extends HTMLElement {
     this.#strokeHits.clear();
     this.#pointerId = event.pointerId;
     this.#isErasing = this.#inputMode === InputMode.Erase || event.buttons === 32;
-    this.#startColor = this.#data[this.#layer[0]][newY][newX];
+    this.#startColor = this.#data[this.#layer[0]]?.[newY]?.[newX] ?? 0;
     this.#startX = newX;
     this.#startY = newY;
     this.#startClientX = event.clientX;
@@ -1550,6 +1555,86 @@ export default class PgInputPixelEditor extends HTMLElement {
     document.addEventListener('pointerup', this.#handlePointerUpCache);
     // Interrupted by the browser or OS (ex: a system gesture)
     document.addEventListener('pointercancel', this.#handlePointerCancel);
+  }
+
+  // Set while handling a press from outside the canvas, see pointerDown().
+  #outsidePress = false;
+
+  /**
+   * Handle a press the host got outside the canvas (ex: on the space
+   * around it) as if it was on the canvas, its x, y past the edge: drawing
+   * then starts there and comes onto the canvas as it is dragged. True
+   * when taken; false leaves it to the host (ex: to deselect).
+   *
+   * Taken by the vector tools, the cursor on (or next to) the edited
+   * vector, the freehand and shape tools, and the box and lasso select
+   * tools. Never by tools that need a pixel (fill, eyedropper, magic wand).
+   */
+  pointerDown(event: PointerEvent): boolean {
+    if (!this.#takesOutsidePress(event)) { return false; }
+    this.#outsidePress = true;
+    try {
+      this.handlePointerDown(event);
+    } finally {
+      this.#outsidePress = false;
+    }
+    return true;
+  }
+
+  /**
+   * Whether pointerDown() takes a press from outside the canvas.
+   */
+  #takesOutsidePress(event: PointerEvent) {
+    if (!this.#wired || this.#gridEditing || this.#data.length === 0) { return false; }
+    if (event.buttons !== 1 && event.buttons !== 32) { return false; }
+    if (this.#vectorToolOf(this.#inputMode)) { return true; }
+    switch (this.#inputMode) {
+      case InputMode.Cursor:
+        return !this.#editedReference() && this.#canEditVector()
+          && this.#isOnVector(this.#vectorPointAt(event));
+      case InputMode.Pixel:
+      case InputMode.Erase:
+      case InputMode.Stamp:
+      case InputMode.Line:
+      case InputMode.Rectangle:
+      case InputMode.RectangleOutline:
+      case InputMode.Ellipse:
+      case InputMode.EllipseOutline:
+        // Alt picks a color, which needs a pixel.
+        return !event.altKey && this.#canEditActiveLayers();
+      case InputMode.SelectRectangle:
+      case InputMode.SelectEllipse:
+      case InputMode.SelectLasso:
+        return true;
+    }
+    return false;
+  }
+
+  /**
+   * Whether a freehand stroke (pencil, eraser, stamp) is being drawn: the
+   * host can end it with endStroke() and go on in another editor.
+   */
+  isStroking() {
+    return this.#isPressed && !this.#move && (this.#inputMode === InputMode.Pixel
+      || this.#inputMode === InputMode.Erase
+      || this.#inputMode === InputMode.Stamp);
+  }
+
+  /**
+   * Whether the pen is drawing a path: its next anchor can be put past the
+   * canvas edge, so the host passes it presses from outside first.
+   */
+  isDrawingPath() {
+    return this.#vectorDraft?.tool === 'pen';
+  }
+
+  /**
+   * End the freehand stroke being drawn, keeping what it painted, as if
+   * the pointer was released (ex: it went on to draw in another editor).
+   */
+  endStroke() {
+    if (!this.isStroking()) { return; }
+    this.#endPointer();
   }
 
   #pointerOutside = false;
@@ -2341,6 +2426,9 @@ export default class PgInputPixelEditor extends HTMLElement {
    * on, for the drawing tools.
    */
   #handleHover = (event: PointerEvent) => {
+    if (this.#draftHover && this.#vectorDraft?.tool !== 'pen') {
+      this.#syncDraftHover();
+    }
     if (this.#isPressed || this.#fillDrag || this.#vectorDrag || this.#referenceDrag) { return; }
     // Over the edited reference's box: it can be dragged.
     if (this.#referenceLayer) {
@@ -3346,23 +3434,27 @@ export default class PgInputPixelEditor extends HTMLElement {
   }
 
   /**
-   * Nearest pixel on the canvas, for anchors and corners.
+   * Nearest pixel, within reach of the canvas (see vectorArea()), for
+   * anchors and corners. Points past the edge are kept, only the part on
+   * the canvas is drawn.
    */
   #clampAnchor([x, y]: VectorPoint): VectorPoint {
+    const area = vectorArea(this.width, this.height);
     return [
-      Math.max(0, Math.min(this.width - 1, snapAnchor(x))),
-      Math.max(0, Math.min(this.height - 1, snapAnchor(y))),
+      Math.max(area.minX, Math.min(area.maxX, snapAnchor(x))),
+      Math.max(area.minY, Math.min(area.maxY, snapAnchor(y))),
     ];
   }
 
   /**
-   * Nearest quarter pixel, at most half a pixel past the edge pixels, for
-   * curve handles.
+   * Nearest quarter pixel, at most half a pixel past the anchors' reach,
+   * for curve handles.
    */
   #clampHandle([x, y]: VectorPoint): VectorPoint {
+    const area = vectorArea(this.width, this.height);
     return [
-      Math.max(-0.5, Math.min(this.width - 0.5, snapHandle(x))),
-      Math.max(-0.5, Math.min(this.height - 0.5, snapHandle(y))),
+      Math.max(area.minX - 0.5, Math.min(area.maxX + 0.5, snapHandle(x))),
+      Math.max(area.minY - 0.5, Math.min(area.maxY + 0.5, snapHandle(y))),
     ];
   }
 
@@ -3877,10 +3969,15 @@ export default class PgInputPixelEditor extends HTMLElement {
         return moveNodes(before, drag.nodes, dx, dy);
       }
       case 'origin': {
-        // On a pixel's center or a grid line, on the frame. Back on (or
-        // next to) the middle of its box: none, following its points.
-        const clamp = (value: number, size: number) => Math.max(-0.5, Math.min(size - 0.5, value));
-        const point_: VectorPoint = [snapOrigin(clamp(point[0], this.width)), snapOrigin(clamp(point[1], this.height))];
+        // On a pixel's center or a grid line, within the anchors' reach.
+        // Back on (or next to) the middle of its box: none, following its
+        // points.
+        const area = vectorArea(this.width, this.height);
+        const clamp = (value: number, min: number, max: number) => Math.max(min - 0.5, Math.min(max + 0.5, value));
+        const point_: VectorPoint = [
+          snapOrigin(clamp(point[0], area.minX, area.maxX)),
+          snapOrigin(clamp(point[1], area.minY, area.maxY)),
+        ];
         const middle = defaultOrigin(before);
         const atMiddle = !!middle && Math.abs(point_[0] - middle[0]) <= 0.5 && Math.abs(point_[1] - middle[1]) <= 0.5;
         return withOrigin(before, atMiddle ? null : point_);
@@ -4110,6 +4207,7 @@ export default class PgInputPixelEditor extends HTMLElement {
    */
   #previewVectorDraft() {
     const draft = this.#vectorDraft;
+    this.#syncDraftHover();
     if (!draft) { return; }
     // Drawing on from a path: as wide as it.
     const target = draft.target?.vector;
@@ -4249,7 +4347,26 @@ export default class PgInputPixelEditor extends HTMLElement {
    * picked one's curve handles and those beside it) or its corners, and
    * what the vector tools are drawing.
    */
+  // Hover followed on the whole page, see #syncDraftHover().
+  #draftHover = false;
+
+  /**
+   * While the pen draws a path its next segment follows the pointer past
+   * the canvas too, where the next anchor can be put (see pointerDown()).
+   */
+  #syncDraftHover() {
+    const on = this.isConnected && this.#vectorDraft?.tool === 'pen';
+    if (on === this.#draftHover) { return; }
+    this.#draftHover = on;
+    if (on) {
+      document.addEventListener('pointermove', this.#handleHover);
+    } else {
+      document.removeEventListener('pointermove', this.#handleHover);
+    }
+  }
+
   #renderVectorEdit() {
+    this.#syncDraftHover();
     const layer = this.#vectorLayer && this.#layers.includes(this.#vectorLayer) ? this.#vectorLayer : null;
     const vector = layer?.vector;
     const draft = this.#vectorDraft;
@@ -5398,7 +5515,8 @@ export default class PgInputPixelEditor extends HTMLElement {
     const totalSize = this.size + this.gridSize;
     const x = Math.floor((event.clientX - rect.left) / totalSize);
     const y = Math.floor((event.clientY - rect.top) / totalSize);
-    if (!clamp) { return [x, y]; }
+    // A press from outside (see pointerDown()) keeps its cell past the edge.
+    if (!clamp || this.#outsidePress) { return [x, y]; }
     return [
       Math.max(0, Math.min(this.width - 1, x)),
       Math.max(0, Math.min(this.height - 1, y)),
@@ -5815,7 +5933,7 @@ export default class PgInputPixelEditor extends HTMLElement {
   }
 
   getColorAt(x: number, y: number) {
-    return this.#export[y][x];
+    return this.#export[y]?.[x] ?? 0;
   }
 
   /**

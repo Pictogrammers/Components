@@ -15,6 +15,7 @@ import {
   clampNodesMove,
   clampShapeMove,
   cloneShape,
+  vectorArea,
   cloneVector,
   gearHole,
   insertNode,
@@ -315,11 +316,15 @@ describe('editing', () => {
     expect(shape.nodes[0].point).toEqual([1, 1]);
   });
 
-  it('keeps moved anchors on the canvas, all of them', () => {
+  it('keeps moved anchors within reach of the canvas, all of them', () => {
     const shape = path([{ point: [1, 1] }, { point: [5, 5] }, { point: [7, 0] }]);
-    expect(clampNodesMove(shape, [0, 1], -3, 9, 8, 8)).toEqual([-1, 2]);
+    // 16 past each edge of an 8 by 8 canvas: -16 to 23.
+    expect(vectorArea(8, 8)).toEqual({ minX: -16, minY: -16, maxX: 23, maxY: 23 });
+    expect(vectorArea(40, 20)).toEqual({ minX: -40, minY: -40, maxX: 79, maxY: 59 });
+    expect(clampNodesMove(shape, [0, 1], -3, 9, 8, 8)).toEqual([-3, 9]);
+    expect(clampNodesMove(shape, [0, 1], -30, 30, 8, 8)).toEqual([-17, 18]);
     // Anchors not moved don't count.
-    expect(clampNodesMove(shape, [0], 0, -1, 8, 8)).toEqual([0, -1]);
+    expect(clampNodesMove(shape, [0], 0, -20, 8, 8)).toEqual([0, -17]);
     expect(clampNodesMove(shape, [], 2, 2, 8, 8)).toEqual([0, 0]);
   });
 
@@ -349,12 +354,14 @@ describe('editing', () => {
     expect(nearest?.distance).toBeCloseTo(1, 1);
   });
 
-  it('moves shapes and keeps them on the canvas', () => {
+  it('moves shapes and keeps them within reach of the canvas', () => {
     const shape: VectorShape = { type: 'rectangle', from: [1, 1], to: [3, 4] };
     expect(translateShape(shape, 2, -1)).toEqual({ type: 'rectangle', from: [3, 0], to: [5, 3] });
-    expect(clampShapeMove(shape, -5, 9, 8, 8)).toEqual([-1, 3]);
-    // A handle already past the top edge doesn't push the shape down.
-    const handle = path([{ point: [2, 1], out: [3, -1.5] }, { point: [5, 2] }]);
+    // Off the canvas, as far as 16 past its edges.
+    expect(clampShapeMove(shape, -5, 9, 8, 8)).toEqual([-5, 9]);
+    expect(clampShapeMove(shape, -40, 40, 8, 8)).toEqual([-17, 19]);
+    // A handle already past the area doesn't push the shape back.
+    const handle = path([{ point: [2, 1], out: [3, -17.5] }, { point: [5, 2] }]);
     expect(clampShapeMove(handle, -1, 0, 8, 8)).toEqual([-1, 0]);
     expect(clampShapeMove(handle, 0, -1, 8, 8)).toEqual([0, 0]);
     expect(shapeBounds(shape)).toEqual({ minX: 1, minY: 1, maxX: 3, maxY: 4 });
