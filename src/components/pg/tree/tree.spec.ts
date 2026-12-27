@@ -56,6 +56,17 @@ describe('pg-tree', () => {
     expect(indexes()).toEqual([[1]]);
   });
 
+  it('should tell the new indexes when an item picked again was moved by the host', () => {
+    component.select([0]);
+    // The host moves A below C.
+    const [a] = component.items.splice(0, 1);
+    component.items.push(a);
+    const indexes = lastSelect();
+    component.select([2]);
+    expect(selected()).toEqual(['A']);
+    expect(indexes()).toEqual([[2]]);
+  });
+
   it('should clear a selection whose item was removed from items', () => {
     component.select([2]);
     component.items.splice(2, 1);

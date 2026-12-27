@@ -676,3 +676,12 @@ path.hide {
   opacity: 0.6;
   pointer-events: none;
 }
+
+/*
+ * Guides a dragged vector lines up with, see setVectorGuides().
+ */
+[part="vector"] line.snap-guide {
+  stroke: #E5398F;
+  stroke-width: 1px;
+  pointer-events: none;
+}

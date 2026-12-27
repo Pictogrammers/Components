@@ -282,9 +282,10 @@ export default class PgTree extends HTMLElement {
   /**
    * Bring the selection up to date with `items`, which the host may have
    * changed directly (ex: spliced out a selected item). Selected items that
-   * moved get their new indexes; removed ones are dropped.
+   * moved get their new indexes; removed ones are dropped. Returns whether
+   * any did.
    */
-  #syncSelection() {
+  #syncSelection(): boolean {
     if (this.#lastSelectedIndexes && !this.#getItem(this.#lastSelectedIndexes)) {
       this.#lastSelectedIndexes = null;
     }
@@ -293,7 +294,7 @@ export default class PgTree extends HTMLElement {
       const item = this.#getItem(idxs);
       if (!item || getProxyValue(item) !== key) { stale = true; }
     });
-    if (!stale) { return; }
+    if (!stale) { return false; }
     const located = new Map<any, number[]>();
     const traverse = (items: any[] | undefined, prefix: number[]) => {
       items?.forEach((item: any, i: number) => {
@@ -317,6 +318,7 @@ export default class PgTree extends HTMLElement {
       }
     });
     this.#selectedIndexes = next;
+    return true;
   }
 
   #getItemElement(indexes: number[]): PgTreeItem | null {
@@ -465,7 +467,9 @@ export default class PgTree extends HTMLElement {
    */
   select(indexes: number[], options: TreeSelectOptions = {}) {
     const { append = false, scroll = true } = options;
-    this.#syncSelection();
+    // Moved by the host since: `select` tells it their indexes now, even
+    // when picking one already picked.
+    const moved = this.#syncSelection();
     const item = this.#getItem(indexes);
     if (!item) { return; }
     this.#expandAncestors(indexes);
@@ -487,7 +491,7 @@ export default class PgTree extends HTMLElement {
     if (scroll) {
       this.scrollToItem(indexes);
     }
-    if (!unchanged) {
+    if (!unchanged || moved) {
       this.#dispatchSelect();
     }
   }

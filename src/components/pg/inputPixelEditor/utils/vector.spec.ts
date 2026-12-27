@@ -15,6 +15,7 @@ import {
   clampNodesMove,
   clampShapeMove,
   cloneShape,
+  cloneVector,
   gearHole,
   insertNode,
   isClosedShape,
@@ -22,6 +23,7 @@ import {
   moveHandle,
   moveNode,
   reversePath,
+  roundPath,
   moveNodes,
   nearestOnPath,
   normalizeShape,
@@ -871,5 +873,94 @@ describe('rotation origins', () => {
     expect(withBox(withOrigin({ type: 'rectangle', from: [2, 2], to: [2, 6] } as VectorShape, [2, 3]) as any, [5, 2], [9, 6]).origin).toEqual([5, 3]);
     expect(withBox(toolShape('star', [0, 0], [8, 8]), [0, 0], [12, 12])).not.toHaveProperty('origin');
     expect(reversePath(withOrigin(path, [1, 1]) as VectorPath).origin).toEqual([1, 1]);
+  });
+});
+
+describe('rounded path corners', () => {
+  const square = (radius?: number): VectorPath => ({
+    type: 'path',
+    closed: true,
+    nodes: [[0, 0], [8, 0], [8, 8], [0, 8]].map(([x, y]) => ({ point: [x, y] as [number, number], ...(radius ? { radius } : {}) })),
+  });
+  const key = (cells: { x: number; y: number }[]) => [...new Set(cells.map(({ x, y }) => `${x},${y}`))].sort();
+
+  it('round each corner anchor with a radius', () => {
+    const path = square(3);
+    expect(roundPath(path).nodes.length).toBe(8);
+    const cells = pathCells(path);
+    expect(key(cells)).toEqual(key(cells.map(({ x, y }) => ({ x: 8 - x, y }))));
+    expect(key(cells)).toEqual(key(cells.map(({ x, y }) => ({ x, y: 8 - y }))));
+    expect(shapePathData(path, (point) => point)).toContain('C');
+    expect(pathCells(path).some(({ x, y }) => x === 0 && y === 0)).toBe(false);
+  });
+
+  it('leave sharp corners, curved sides and an open path\'s ends alone', () => {
+    const path = square();
+    path.nodes[1].radius = 2;
+    expect(roundPath(path).nodes.map(({ point }) => point)).toEqual([[0, 0], [6, 0], [8, 2], [8, 8], [0, 8]]);
+    expect(roundPath(square())).toEqual(square());
+    const open: VectorPath = { ...square(2), closed: false };
+    expect(roundPath(open).nodes[0].point).toEqual([0, 0]);
+    expect(roundPath(open).nodes[roundPath(open).nodes.length - 1].point).toEqual([0, 8]);
+    const curved = square(2);
+    curved.nodes[2].in = [8, 4];
+    expect(roundPath(curved).nodes.some(({ point }) => point[0] === 8 && point[1] === 0)).toBe(true);
+  });
+
+  it('are kept by copies, moves, files and reversing, dropped by handles', () => {
+    const path = square(3);
+    expect((cloneShape(path) as VectorPath).nodes[2].radius).toBe(3);
+    expect((translateShape(path, 1, 1) as VectorPath).nodes[2].radius).toBe(3);
+    expect((reversePath(path)).nodes[0].radius).toBe(3);
+    expect((normalizeShape(JSON.parse(JSON.stringify(path))) as VectorPath).nodes[0].radius).toBe(3);
+    expect((normalizeShape({ type: 'path', closed: false, nodes: [{ point: [0, 0], out: [1, 1], radius: 2 }] }) as VectorPath).nodes[0].radius).toBeUndefined();
+    expect(toggleSmooth(path, 1).nodes[1].radius).toBeUndefined();
+  });
+});
+
+describe('dashed strokes', () => {
+  const line: VectorPath = { type: 'path', closed: false, nodes: [{ point: [0, 0] }, { point: [9, 0] }] };
+  const xs = (grid: number[][], y = 0) => grid[y].flatMap((color, x) => (color ? [x] : []));
+
+  it('draw on and off pixels along a one pixel stroke', () => {
+    expect(xs(renderVector({ shape: line, stroke: 1, fill: 0, dash: [2, 1] }, 10, 1))).toEqual([0, 1, 3, 4, 6, 7, 9]);
+    const dotted = renderVector({ shape: { type: 'rectangle', from: [0, 0], to: [4, 4] }, stroke: 1, fill: 0, dash: [1, 1] }, 5, 5);
+    expect(xs(dotted)).toEqual([0, 2, 4]);
+    expect(dotted.flat().filter(Boolean).length).toBe(8);
+  });
+
+  it('measure dashes in stroke widths, cut square across a wide stroke', () => {
+    const grid = renderVector({ shape: { ...line, nodes: [{ point: [0, 1] }, { point: [11, 1] }] }, stroke: 1, fill: 0, weight: 3, dash: [1, 1] }, 12, 3);
+    [0, 1, 2].forEach((y) => expect(xs(grid, y)).toEqual([0, 1, 2, 6, 7, 8]));
+  });
+
+  it('show the fill in their gaps, and are kept only when valid', () => {
+    const vector = { shape: { type: 'rectangle', from: [0, 0], to: [4, 4] } as VectorShape, stroke: 1, fill: 2, dash: [1, 1] as [number, number] };
+    expect(renderVector(vector, 5, 5)[0].slice(0, 3)).toEqual([1, 2, 1]);
+    expect(renderVector(vector, 5, 5)[2][2]).toBe(2);
+    expect(normalizeVector(vector).dash).toEqual([1, 1]);
+    expect(normalizeVector({ ...vector, dash: [2, 0] }).dash).toBeUndefined();
+    expect(normalizeVector({ ...vector, dash: 'x' as never }).dash).toBeUndefined();
+  });
+});
+
+describe('patterned fills', () => {
+  const square = { type: 'rectangle', from: [0, 0], to: [5, 5] } as VectorShape;
+
+  it('mix the fill with a second color, or empty pixels, on the frame grid', () => {
+    const grid = renderVector({ shape: square, stroke: 1, fill: 2, fillPattern: 'checker', fill2: 3 }, 6, 6);
+    expect(grid[1].slice(1, 5)).toEqual([2, 3, 2, 3]);
+    expect(grid[2].slice(1, 5)).toEqual([3, 2, 3, 2]);
+    expect(grid[0][1]).toBe(1);
+    const moved = renderVector({ shape: translateShape(square, 1, 0), stroke: 0, fill: 2, fillPattern: 'checker' }, 7, 6);
+    expect(moved[1].slice(1, 5)).toEqual([2, 0, 2, 0]);
+    const dots = renderVector({ shape: square, stroke: 0, fill: 2, fillPattern: 'dots' }, 6, 6);
+    expect(dots.flat().filter(Boolean).length).toBe(9);
+  });
+
+  it('are kept only when valid, the second color with a pattern', () => {
+    expect(normalizeVector({ shape: square, stroke: 1, fill: 2, fillPattern: 'rows', fill2: 4 })).toMatchObject({ fillPattern: 'rows', fill2: 4 });
+    expect(normalizeVector({ shape: square, stroke: 1, fill: 2, fillPattern: 'nope' as never, fill2: 4 })).not.toHaveProperty('fill2');
+    expect(cloneVector({ shape: square, stroke: 1, fill: 2, fillPattern: 'grid' }).fillPattern).toBe('grid');
   });
 });

@@ -104,10 +104,10 @@ See usage for each method below.
 | `fill(x, y, color?)` | -  | Flood fill the same-color area connected (4-way) to `x`, `y` on the active layer. Limited to the selection when one exists. Returns the number of pixels changed. |
 | `selectLayers(indexes)` | -    | Select one or more layers by index array. |
 | `getLayers()` | -    | Get layer index array. |
-| `addLayer(option)` | -        | Add layer. `name`, `type` (`pixel`, `gradient`, `pattern`, `vector` or `reference`) required. Optional `exclude`, `hidden`, `locked`, `opacity`, `data`, for gradient layers `gradient`, for pattern layers `pattern`, for vector layers `vector` and for reference layers `reference`. |
+| `addLayer(option)` | -        | Add layer. `name`, `type` (`pixel`, `gradient`, `pattern`, `vector` or `reference`) required. Optional `exclude`, `hidden`, `locked`, `opacity`, `clip`, `data`, for gradient layers `gradient`, for pattern layers `pattern`, for vector layers `vector` and for reference layers `reference`. |
 | `removeLayer(index)` | -      | Remove layer (data and properties) by index. |
 | `moveLayer(startIndex, endIndex)` | -      | Reorder a layer. Index `0` is the bottom layer. |
-| `getLayer(index)` | -      | Get a layer's `{ name, type, exclude, hidden, locked, opacity }`, `gradient` for gradient layers and `pattern` for pattern layers. |
+| `getLayer(index)` | -      | Get a layer's `{ name, type, exclude, hidden, locked, opacity, clip }`, `gradient` for gradient layers and `pattern` for pattern layers. |
 | `inputModeGradient()` | -  | Input Mode Gradient. See [Gradient Layers](#gradient-layers). |
 | `editGradient(index)` | -  | Edit a gradient layer on the canvas: its start and end points and area. Makes it the active layer. `null` stops editing (a pattern too). Picking another input mode stops editing too. |
 | `getGradientEditing()` | -  | Index of the gradient layer being edited, or `null`. |
@@ -128,7 +128,8 @@ See usage for each method below.
 | `setVectorNodes(indexes)` | -  | Pick anchors of the edited path, ex: all of them. |
 | `setVectorRadius(radius)` / `getVectorRadius()` | -  | Corner radius, in whole pixels, of the rectangles, polygons, stars and gears the shape tools draw; `0` (default) for sharp corners. |
 | `setVectorOptions(options)` / `getVectorOptions()` | -  | What the shape tools draw with: `{ radius, sides, points, inner, teeth, depth, hole }`, see [Vector Layers](#vector-layers). Settings left out are kept. |
-| `getLayerVector(index)` | -  | A vector layer's `{ shape, stroke, fill, weight, align, join?, cap? }`, `null` for other layers. |
+| `getLayerVector(index)` | -  | A vector layer's `{ shape, stroke, fill, weight, align, join?, cap?, dash?, fillPattern?, fill2? }`, `null` for other layers. |
+| `setVectorGuides(guides)` / `getVectorGuides()` | -  | Lines vector drags snap to, `{ x: number[], y: number[] }` in pixels (whole on pixel centers, halves on grid lines), see [Snapping](#snapping). `null` (default) for none. |
 | `setLayerVector(index, vector)` | -  | Change some or all of a vector layer's settings and redraw its pixels. Points are snapped. |
 | `finishVectorPath()` | -  | Finish the path the pen is drawing, as Enter does. |
 | `rasterizeLayer(index)` | -  | Make a gradient, pattern, vector or reference layer a pixel layer, keeping its pixels. |
@@ -138,7 +139,7 @@ See usage for each method below.
 | `getLayerReference(index)` | -  | A reference layer's `{ source, tile, slices, x, y, width, height }`, `null` for other layers. |
 | `setLayerReference(index, reference)` | -  | Change some or all of a reference layer's settings and redraw its pixels. The size is fitted to the tile and its slices. |
 | `getCellAt(clientX, clientY)` | -  | `[x, y]` cell under a point of the page, not clamped to the canvas, ex: where something was dropped. |
-| `updateLayer(index, options)` | -      | Update `name`, `exclude`, `hidden`, `locked` and/or `opacity`. |
+| `updateLayer(index, options)` | -      | Update `name`, `exclude`, `hidden`, `locked`, `opacity` and/or `clip`. |
 | `flattenLayers(layerIndexes)` | -      | Flatten layers (not yet implemented). |
 | `getColor(index)` | -     | Get color by index. |
 | `getColors()` | -    | Get all colors. |
@@ -258,6 +259,10 @@ Index `0` is the bottom layer; the topmost visible layer with a color wins at ea
 - `exclude` layers are drawn but left out of the export.
 - `locked` and `hidden` layers can't be drawn on. Selection tools still work.
 - `opacity` is stored but not rendered yet.
+- `clip` layers are a clipping mask: drawn only where the nearest layer
+  below that isn't `clip` is shown and has a pixel. Several in a row
+  clip to the same one. The export, `getColorAt()` and `getLayerAt()`
+  follow it; a clipped layer's base must be exported for it to export.
 
 ```typescript
 this.$input.addLayer({ name: 'Outline', type: 'pixel' });
@@ -400,8 +405,27 @@ this.$input.addLayer({
 this.$input.setLayerVector(1, { fill: 3, weight: 2, align: 'inner' });
 ```
 
+`dash`, `[on, off]` in stroke widths (up to 64 each), draws the stroke in
+dashes: the shape's one pixel outline is counted along its true outline
+from its first anchor, `on × weight` pixels kept then `off × weight`
+left out, over and over; a wider stroke's pixels go with the outline
+pixel nearest along it, so each dash is cut square across. The fill shows
+in the gaps. `[1, 1]` is dotted. Left out (or `off` 0): solid. See
+`dashCells()`.
+
+`fillPattern` (`'checker'`, `'dots'`, `'grid'`, `'rows'`, `'columns'`
+or `'diagonal'`) fills with `fill` where `fillPatternAt(pattern, x, y)`
+is true and `fill2` elsewhere (0 leaves those pixels empty), lined up on
+the frame. `fill2` is kept only with a pattern.
+
 Shapes are `{ type: 'rectangle' | 'ellipse', from, to }` (corner pixels,
 included) or `{ type: 'path', nodes, closed }`; a line is a path of two.
+A path's node may have a `radius` (whole pixels), rounding that
+corner as a rectangle's: an arc touching both sides (one cubic curve).
+Only a corner rounds: a node without handles whose neighbors have none
+toward it, not an open path's end; others keep it but draw sharp. On
+short sides the arc is smaller. `roundPath(path)` gives the path as
+drawn, the arcs as curves.
 A rectangle's optional `radius` rounds its corners, in whole pixels, no
 more than half its shorter side allows. A corner covers the pixels whose
 centers are within the radius of its center, so each radius steps
@@ -479,6 +503,16 @@ move it by whole pixels. Arrow keys nudge the picked anchors or the shape
 (Shift for 10), Delete removes the picked anchors (else, or when fewer
 than two would be left, dispatches `vectordelete`), Escape puts back a
 drag, unpicks the anchors, then stops editing. `removeColor()` and `moveColor()` keep a vector's colors.
+
+### Snapping
+
+With `setVectorGuides({ x, y })`, dragging the edited shape moves it by
+whole pixels so its box's left, right or middle (top, bottom or middle)
+lines up with a guide within 6 screen pixels; dragged anchors, a box's
+handles and new shapes drawn snap their point to whole guides the same
+way. Ctrl (Cmd) held while dragging places freely. While dragging, the
+guides lined up with are drawn as `line.snap-guide`. The host picks the
+guides, ex: the frame's edges and middle and other shapes' boxes.
 
 ## Reference Layers
 

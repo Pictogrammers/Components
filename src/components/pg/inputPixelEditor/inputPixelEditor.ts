@@ -52,6 +52,7 @@ import {
   VectorPoint,
   VectorShape,
   clampShapeMove,
+  shapeBounds,
   cloneShape,
   cloneVector,
   insertNode,
@@ -131,7 +132,7 @@ export type { BrushShape, Gradient, GradientDither, GradientPoint, GradientShape
 
 export type { Pattern, PatternPoint } from './utils/pattern';
 
-export type { Vector, VectorAlign, VectorCap, VectorJoin, VectorNode, VectorPoint, VectorShape } from './utils/vector';
+export type { Vector, VectorAlign, VectorCap, VectorFillPattern, VectorJoin, VectorNode, VectorPoint, VectorShape } from './utils/vector';
 
 export type { Reference, ReferenceBox, ReferenceSlices } from './utils/reference';
 
@@ -224,6 +225,12 @@ type VectorDrag = {
   before: VectorShape;
   moved: boolean;
 };
+
+/**
+ * Lines a vector drag snaps to, see setVectorGuides(): columns (x) and
+ * rows (y) in pixels, whole on a pixel's center, half on a grid line.
+ */
+export type VectorGuides = { x: number[]; y: number[] };
 
 // Resize handles of a rectangle or ellipse, clockwise from the top left:
 // which sides each moves, -1 left or top, 1 right or bottom.
@@ -358,6 +365,9 @@ type Layer = {
   vector?: Vector
   // Reference layers: their pixels are drawn from it.
   reference?: Reference
+  // Shown only where the nearest layer below that isn't clipped (its base)
+  // has pixels, see #clipShows().
+  clip?: boolean
 }
 
 interface FileOptions {
@@ -389,6 +399,9 @@ interface AddLayerOptions {
   exclude?: boolean
   locked?: boolean
   hidden?: boolean
+  // Clipped to the layer below: shown only where it has pixels (that
+  // layer's own base when it's clipped too), and hidden with it.
+  clip?: boolean
   opacity?: number
   data?: any[]
   // Gradient layers, see setLayerGradient(). Pixels come from it, not `data`.
@@ -582,6 +595,10 @@ export default class PgInputPixelEditor extends HTMLElement {
   // Shape a vector tool is drawing.
   #vectorDraft: VectorDraft | null = null;
   #vectorDrag: VectorDrag | null = null;
+  // Lines vector drags snap to, see setVectorGuides(), and the ones the
+  // dragged shape lines up with now, drawn while dragging.
+  #vectorGuides: VectorGuides | null = null;
+  #vectorSnaps: VectorGuides = { x: [], y: [] };
   // Where the pen's next anchor would go, while a path is drawn.
   #vectorHover: VectorPoint | null = null;
   // Reference layer being edited, see editReference().
@@ -902,11 +919,23 @@ export default class PgInputPixelEditor extends HTMLElement {
       if (!this.#isLayerVisible(l)) { continue; }
       if (hidden && this.#layers[l] === hidden) { continue; }
       const color = this.#data[l][y][x];
-      if (color !== 0) {
+      if (color !== 0 && this.#clipShows(l, x, y, (base) => this.#isLayerVisible(base))) {
         return color;
       }
     }
     return 0;
+  }
+
+  /**
+   * Whether layer `l` shows at x, y as far as clipping goes: always,
+   * unless it's clipped, then only where its base (the nearest layer below
+   * not clipped) is `shown` and has a pixel.
+   */
+  #clipShows(l: number, x: number, y: number, shown: (base: number) => boolean) {
+    if (!this.#layers[l]?.clip) { return true; }
+    let base = l - 1;
+    while (base >= 0 && this.#layers[base]?.clip) { base--; }
+    return base >= 0 && shown(base) && this.#data[base][y][x] !== 0;
   }
 
   /**
@@ -1097,7 +1126,7 @@ export default class PgInputPixelEditor extends HTMLElement {
     let color = 0;
     for (let i = layers.length - 1; i >= 0; i--) {
       const layer = layers[i];
-      if (this.#data[layer][y][x] !== 0) {
+      if (this.#data[layer][y][x] !== 0 && this.#clipShows(layer, x, y, (base) => layers.includes(base))) {
         color = this.#data[layer][y][x];
         break;
       }
@@ -3682,6 +3711,7 @@ export default class PgInputPixelEditor extends HTMLElement {
     const draft = this.#vectorDraft;
     if (drag.kind === 'draw' || drag.kind === 'penNode' || drag.kind === 'penClose') {
       if (!draft) { return; }
+      this.#vectorSnaps = this.#snapsOf(drag, shape);
       if (JSON.stringify(shape) === JSON.stringify(draft.shape)) { return; }
       draft.shape = shape;
       drag.moved = true;
@@ -3690,12 +3720,104 @@ export default class PgInputPixelEditor extends HTMLElement {
     }
     const layer = this.#vectorLayer;
     if (!layer?.vector) { return; }
+    this.#vectorSnaps = this.#snapsOf(drag, shape);
     if (JSON.stringify(shape) === JSON.stringify(layer.vector.shape)) { return; }
     layer.vector.shape = shape;
     drag.moved = true;
     this.#renderVector(this.#layers.indexOf(layer));
     this.#renderVectorEdit();
   };
+
+  /**
+   * Lines vector drags snap to, ex: other shapes' sides and middles, the
+   * frame's middle: `{ x: [columns], y: [rows] }` in pixels, whole on a
+   * pixel's center, half on a grid line. Moving a shape snaps its sides
+   * and middle to them, drawing a shape, resizing it or dragging an anchor
+   * snaps the pointer, when within a few screen pixels; Ctrl while
+   * dragging doesn't snap. The ones lined up with are drawn. null for none.
+   */
+  setVectorGuides(guides: Partial<VectorGuides> | null) {
+    const list = (values: unknown) => (Array.isArray(values) ? values : [])
+      .filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
+      .map((value) => Math.round(value * 2) / 2);
+    this.#vectorGuides = guides ? { x: [...new Set(list(guides.x))], y: [...new Set(list(guides.y))] } : null;
+  }
+
+  getVectorGuides(): VectorGuides | null {
+    const guides = this.#vectorGuides;
+    return guides ? { x: [...guides.x], y: [...guides.y] } : null;
+  }
+
+  // How near, in pixels, the pointer snaps: a few screen pixels.
+  #snapReach() {
+    return 6 / (this.size + this.gridSize);
+  }
+
+  /**
+   * A move of `raw` pixels along one axis, whole: the one lining up a side
+   * (`edges`) or the middle with a guide if near enough, else rounded.
+   */
+  #snapMove(raw: number, edges: number[], axis: 'x' | 'y', event: PointerEvent) {
+    const guides = this.#vectorGuides?.[axis];
+    if (!guides?.length || !edges.length || event.ctrlKey || event.metaKey) { return Math.round(raw); }
+    const points = [...edges, (Math.min(...edges) + Math.max(...edges)) / 2];
+    const reach = this.#snapReach();
+    let best: { move: number; gap: number } | null = null;
+    points.forEach((point) => guides.forEach((guide) => {
+      const move = guide - point;
+      const gap = Math.abs(move - raw);
+      if (Number.isInteger(move) && gap <= reach && (!best || gap < best.gap)) {
+        best = { move, gap };
+      }
+    }));
+    return best ? (best as { move: number }).move : Math.round(raw);
+  }
+
+  // The pointer at `point`, on the guide (on a pixel) it's near.
+  #snapPoint(point: VectorPoint, event: PointerEvent): VectorPoint {
+    const guides = this.#vectorGuides;
+    if (!guides || event.ctrlKey || event.metaKey) { return point; }
+    const reach = this.#snapReach();
+    const snap = (value: number, list: number[]) => {
+      let best = value;
+      let gap = Infinity;
+      list.forEach((guide) => {
+        const distance = Math.abs(guide - value);
+        if (Number.isInteger(guide) && distance <= reach && distance < gap) {
+          best = guide;
+          gap = distance;
+        }
+      });
+      return best;
+    };
+    return [snap(point[0], guides.x), snap(point[1], guides.y)];
+  }
+
+  // The guides the dragged shape lines up with: its sides and middle, or
+  // the dragged anchor.
+  #snapsOf(drag: VectorDrag, shape: VectorShape): VectorGuides {
+    const guides = this.#vectorGuides;
+    if (!guides) { return { x: [], y: [] }; }
+    let xs: number[] = [];
+    let ys: number[] = [];
+    if (drag.kind === 'anchor' && shape.type === 'path') {
+      const node = shape.nodes[drag.index];
+      if (node) {
+        xs = [node.point[0]];
+        ys = [node.point[1]];
+      }
+    } else if (drag.kind === 'move' || drag.kind === 'box' || drag.kind === 'draw') {
+      const bounds = shapeBounds(shape);
+      if (bounds) {
+        xs = [bounds.minX, bounds.maxX, (bounds.minX + bounds.maxX) / 2];
+        ys = [bounds.minY, bounds.maxY, (bounds.minY + bounds.maxY) / 2];
+      }
+    }
+    return {
+      x: guides.x.filter((guide) => xs.includes(guide)),
+      y: guides.y.filter((guide) => ys.includes(guide)),
+    };
+  }
 
   /**
    * The shape as a drag leaves it with the pointer at `point`: Shift locks
@@ -3710,11 +3832,11 @@ export default class PgInputPixelEditor extends HTMLElement {
       case 'draw': {
         if (before.type === 'path') {
           const from = before.nodes[0].point;
-          const to = this.#clampAnchor(event.shiftKey ? snapVectorAngle(from, point) : point);
+          const to = this.#clampAnchor(event.shiftKey ? snapVectorAngle(from, point) : this.#snapPoint(point, event));
           return { type: 'path', nodes: [{ point: [...from] }, { point: to }], closed: false };
         }
         const origin = before.from;
-        let [x, y] = this.#clampAnchor(point);
+        let [x, y] = this.#clampAnchor(this.#snapPoint(point, event));
         if (event.shiftKey) {
           // Wide for its height as the shape is, ex: 1 for a square.
           const aspect = isParametricShape(before) ? shapeAspect(before) : 1;
@@ -3726,8 +3848,9 @@ export default class PgInputPixelEditor extends HTMLElement {
         return withBox(before, this.#clampAnchor(from), this.#clampAnchor([x, y]));
       }
       case 'move': {
-        let dx = Math.round(point[0] - drag.start[0]);
-        let dy = Math.round(point[1] - drag.start[1]);
+        const bounds = shapeBounds(before);
+        let dx = this.#snapMove(point[0] - drag.start[0], bounds ? [bounds.minX, bounds.maxX] : [], 'x', event);
+        let dy = this.#snapMove(point[1] - drag.start[1], bounds ? [bounds.minY, bounds.maxY] : [], 'y', event);
         if (event.shiftKey) {
           if (Math.abs(dx) >= Math.abs(dy)) { dy = 0; } else { dx = 0; }
         }
@@ -3741,7 +3864,7 @@ export default class PgInputPixelEditor extends HTMLElement {
         if (!node) { return null; }
         // Shift: locked from the anchor before it (or after, for the first).
         const neighbor = nodes[drag.index - 1] ?? (before.closed ? nodes[nodes.length - 1] : nodes[drag.index + 1]);
-        const offset: VectorPoint = [point[0] - drag.start[0] + node.point[0], point[1] - drag.start[1] + node.point[1]];
+        const offset = this.#snapPoint([point[0] - drag.start[0] + node.point[0], point[1] - drag.start[1] + node.point[1]], event);
         const target = event.shiftKey && neighbor && neighbor !== node
           ? snapVectorAngle(neighbor.point, offset)
           : offset;
@@ -3780,7 +3903,7 @@ export default class PgInputPixelEditor extends HTMLElement {
         let maxY = Math.max(before.from[1], before.to[1]);
         const centerX = (minX + maxX) / 2;
         const centerY = (minY + maxY) / 2;
-        let [x, y] = this.#clampAnchor(point);
+        let [x, y] = this.#clampAnchor(this.#snapPoint(point, event));
         // Shift on a corner keeps the shape's proportions.
         if (event.shiftKey && sideX !== 0 && sideY !== 0) {
           const width = Math.max(1, maxX - minX);
@@ -3872,6 +3995,7 @@ export default class PgInputPixelEditor extends HTMLElement {
     const drag = this.#vectorDrag;
     if (!drag) { return; }
     this.#vectorDrag = null;
+    this.#vectorSnaps = { x: [], y: [] };
     document.removeEventListener('pointermove', this.#handleVectorMove);
     document.removeEventListener('pointerup', this.#handleVectorUp);
     document.removeEventListener('pointercancel', this.#handleVectorCancel);
@@ -3997,6 +4121,7 @@ export default class PgInputPixelEditor extends HTMLElement {
       align: target?.align,
       join: target?.join,
       cap: target?.cap,
+      dash: target?.dash,
     }, this.width, this.height);
     this.#previewGrid(grid);
     this.#renderVectorEdit();
@@ -4269,6 +4394,15 @@ export default class PgInputPixelEditor extends HTMLElement {
         });
       }
     }
+    // Guides the dragged shape lines up with, across the frame.
+    const edge = (value: number) => number(value * totalSize + this.size / 2);
+    const snaps = this.#vectorDrag ? this.#vectorSnaps : { x: [], y: [] };
+    snaps.x.forEach((x) => {
+      parts.unshift(`<line class="snap-guide" x1="${edge(x)}" y1="0" x2="${edge(x)}" y2="${this.height * totalSize}"/>`);
+    });
+    snaps.y.forEach((y) => {
+      parts.unshift(`<line class="snap-guide" x1="0" y1="${edge(y)}" x2="${this.width * totalSize}" y2="${edge(y)}"/>`);
+    });
     this.$vector.innerHTML = parts.join('');
   }
 
@@ -5710,7 +5844,7 @@ export default class PgInputPixelEditor extends HTMLElement {
     if (x < 0 || y < 0 || x >= this.width || y >= this.height) { return null; }
     for (let i = this.#data.length - 1; i >= 0; i--) {
       if (!this.#isLayerVisible(i)) { continue; }
-      if (this.#data[i][y]?.[x]) {
+      if (this.#data[i][y]?.[x] && this.#clipShows(i, x, y, (base) => this.#isLayerVisible(base))) {
         return i;
       }
     }
@@ -5738,6 +5872,7 @@ export default class PgInputPixelEditor extends HTMLElement {
       // Same inversion as `exclude`: `hidden: false` means visible.
       visible: !(optional.hidden ?? false),
       opacity: optional.opacity ?? 1,
+      ...(optional.clip ? { clip: true } : {}),
       ...(type === 'gradient' ? { gradient: this.#toGradientState(optional.gradient) } : {}),
       ...(type === 'pattern' ? { pattern: this.#toPatternState(optional.pattern) } : {}),
       ...(type === 'vector' ? { vector: normalizeVector(optional.vector) } : {}),
@@ -5894,6 +6029,7 @@ export default class PgInputPixelEditor extends HTMLElement {
       locked: layer.locked,
       hidden: !layer.visible,
       opacity: layer.opacity,
+      clip: !!layer.clip,
       ...(layer.gradient ? { gradient: this.getLayerGradient(index) as GradientLayer } : {}),
       ...(layer.pattern ? { pattern: this.getLayerPattern(index) as PatternLayer } : {}),
       ...(layer.vector ? { vector: this.getLayerVector(index) as Vector } : {}),
@@ -5925,6 +6061,10 @@ export default class PgInputPixelEditor extends HTMLElement {
     }
     if (options.exclude !== undefined && layer.export !== !options.exclude) {
       layer.export = !options.exclude;
+      repaint = true;
+    }
+    if (options.clip !== undefined && !!layer.clip !== options.clip) {
+      if (options.clip) { layer.clip = true; } else { delete layer.clip; }
       repaint = true;
     }
     if (repaint) {

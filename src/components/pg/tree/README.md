@@ -100,7 +100,7 @@ this.$tree.addEventListener('remove', (e: any) => {
 
 | Method | Description |
 |---|---|
-| `select(indexes, { append?, scroll? })` | Select an item from code without moving focus, for example to mirror a selection made elsewhere. Collapsed ancestors are expanded and the item is scrolled into view (`scroll: false` to skip). Replaces the selection unless `append: true`. Dispatches `select` only when the selection changes. |
+| `select(indexes, { append?, scroll? })` | Select an item from code without moving focus, for example to mirror a selection made elsewhere. Collapsed ancestors are expanded and the item is scrolled into view (`scroll: false` to skip). Replaces the selection unless `append: true`. Dispatches `select` only when the selection changes, or when items picked were moved by the host since (so it hears their new indexes). |
 | `scrollToItem(indexes)` | Scroll an item into view (nearest edge) without focusing or selecting it. Expands collapsed ancestors. |
 | `unselect(indexes)` | Deselect one item. Dispatches `select`. |
 | `unselectAll()` | Clear the selection. Dispatches `select`. |

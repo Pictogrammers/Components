@@ -308,6 +308,37 @@ describe('pg-input-pixel-editor vector anchors', () => {
     expect(shape.type === 'path' && shape.nodes.map((node) => node.point)).toEqual([[8, 2], [12, 2], [12, 6], [8, 6]]);
   });
 
+  it('snaps dragged anchors and moved shapes to guides near the pointer, drawing the ones lined up with', () => {
+    // Zoomed out: a few screen pixels reach two pixels.
+    component.size = 2;
+    component.setVectorGuides({ x: [9, 12], y: [] });
+    expect(component.getVectorGuides()).toEqual({ x: [9, 12], y: [] });
+    press(3, {}, [7.2, 5]);
+    expect(points()[3]).toEqual([9, 5]);
+    // A shape moved: its side lines up with the guide, the guide drawn.
+    component.setVectorGuides({ x: [0], y: [] });
+    const total = component.size + component.gridSize;
+    const drag = (by: number, ctrlKey = false) => {
+      const start = client([3, 1]);
+      component.$canvas.dispatchEvent(new PointerEvent('pointerdown', { ...start, button: 0, buttons: 1, bubbles: true, composed: true }));
+      document.dispatchEvent(new PointerEvent('pointermove', { clientX: start.clientX + by * total, clientY: start.clientY, buttons: 1, bubbles: true, ctrlKey }));
+      const lines = component.$vector.querySelectorAll('line.snap-guide').length;
+      document.dispatchEvent(new PointerEvent('pointerup', { ...start, bubbles: true }));
+      return lines;
+    };
+    const lines = drag(-0.4);
+    expect(lines).toBe(1);
+    expect(points()).toEqual([[0, 1], [4, 1], [4, 5], [8, 5]]);
+    expect(component.$vector.querySelectorAll('line.snap-guide')).toHaveLength(0);
+    // Ctrl doesn't snap.
+    component.setVectorGuides({ x: [2], y: [] });
+    drag(0.6, true);
+    expect(points()).toEqual([[1, 1], [5, 1], [5, 5], [9, 5]]);
+    component.setVectorGuides(null);
+    press(3, {}, [5.6, 5]);
+    expect(points()[3]).toEqual([6, 5]);
+  });
+
   it('unpicks the anchors with Escape before it stops editing', () => {
     component.setVectorNodes([0, 1]);
     key('Escape');
@@ -457,4 +488,56 @@ describe('pg-input-pixel-editor polygons, stars and gears', () => {
     expect(component.$vector.querySelector('.bounds')).not.toBeNull();
   });
 
+});
+
+describe('pg-input-pixel-editor clipped layers', () => {
+
+  let component: PgInputPixelEditor;
+
+  beforeAll(() => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(fakeContext);
+  });
+
+  afterAll(() => {
+    vi.restoreAllMocks();
+  });
+
+  beforeEach(async () => {
+    document.body.appendChild(document.createElement(PG_INPUT_PIXEL_EDITOR));
+    component = selectComponent<PgInputPixelEditor>(PG_INPUT_PIXEL_EDITOR);
+    await connected();
+  });
+
+  afterEach(() => {
+    while (document.body.firstChild) {
+      document.body.removeChild(document.body.firstChild);
+    }
+  });
+
+  const box = (from: VectorPoint, to: VectorPoint, fill: number) => ({
+    shape: { type: 'rectangle', from, to }, stroke: fill, fill,
+  } as any);
+
+  it('show only where the layer below them has pixels, on screen, in the export and to clicks', () => {
+    component.addLayer({ name: 'Base', type: 'vector', vector: box([0, 0], [4, 4], 1) });
+    component.addLayer({ name: 'Clipped', type: 'vector', clip: true, vector: box([2, 2], [8, 8], 2) });
+    component.addLayer({ name: 'Also clipped', type: 'vector', clip: true, vector: box([4, 0], [4, 9], 3) });
+    const base = component.getData().length - 3;
+    expect(component.getLayer(base + 1)!.clip).toBe(true);
+    expect(component.getColorAt(3, 3)).toBe(2);
+    expect(component.getColorAt(6, 6)).toBe(0);
+    expect(component.getColorAt(4, 1)).toBe(3);
+    expect(component.getColorAt(4, 7)).toBe(0);
+    expect(component.getLayerAt(6, 6)).toBeNull();
+    expect(component.getLayerAt(3, 3)).toBe(base + 1);
+    // Unclipped: all of it.
+    component.updateLayer(base + 1, { clip: false });
+    expect(component.getColorAt(6, 6)).toBe(2);
+    // The third clips to the second now.
+    expect(component.getColorAt(4, 7)).toBe(3);
+    expect(component.getColorAt(4, 9)).toBe(0);
+    // Hidden with its base.
+    component.updateLayer(base + 1, { hidden: true });
+    expect(component.getColorAt(4, 7)).toBe(0);
+  });
 });

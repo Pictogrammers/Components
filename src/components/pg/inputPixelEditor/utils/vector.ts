@@ -36,6 +36,9 @@ export type VectorNode = {
   out?: VectorPoint;
   // Moving one handle mirrors the other through the anchor.
   smooth?: boolean;
+  // Corner radius in whole pixels for a corner anchor (no handles) between
+  // two straight sides, see roundPath(). Left out: sharp.
+  radius?: number;
 };
 
 export type VectorRectangle = {
@@ -202,6 +205,8 @@ export const MAX_VECTOR_WEIGHT = 64;
 
 // Largest corner radius kept, in pixels.
 export const MAX_VECTOR_RADIUS = 4096;
+// Longest dash or gap, in stroke widths.
+export const MAX_VECTOR_DASH = 64;
 
 export type Vector = {
   shape: VectorShape;
@@ -217,7 +222,38 @@ export type Vector = {
   join?: VectorJoin;
   // 'butt' when left out, open paths only.
   cap?: VectorCap;
+  // Dashes along the stroke: [on, off] in stroke widths, whole numbers
+  // from 1, ex: [1, 1] dotted. Left out: solid. See dashCells().
+  dash?: [number, number];
+  // The fill in a pattern of `fill` and `fill2` (0 leaves those pixels
+  // empty) on the frame's pixels, so shapes side by side line up. Left
+  // out: solid. See fillPatternAt().
+  fillPattern?: VectorFillPattern;
+  fill2?: number;
 };
+
+export type VectorFillPattern = 'checker' | 'dots' | 'grid' | 'rows' | 'columns' | 'diagonal';
+
+export const VECTOR_FILL_PATTERNS: VectorFillPattern[] = ['checker', 'dots', 'grid', 'rows', 'columns', 'diagonal'];
+
+/**
+ * Whether a patterned fill shows its first color (`fill`) at x, y, else
+ * its second (`fill2`): checker every other pixel; dots one in four;
+ * grid three in four (lines every other row and column); rows and columns
+ * every other line; diagonal lines one in four, down to the left.
+ */
+export function fillPatternAt(pattern: VectorFillPattern | undefined, x: number, y: number) {
+  const even = (value: number) => ((value % 2) + 2) % 2 === 0;
+  switch (pattern) {
+    case 'checker': return even(x + y);
+    case 'dots': return even(x) && even(y);
+    case 'grid': return even(x) || even(y);
+    case 'rows': return even(y);
+    case 'columns': return even(x);
+    case 'diagonal': return (((x + y) % 4) + 4) % 4 === 0;
+    default: return true;
+  }
+}
 
 // Pixel range (included) of a shape.
 export type VectorBounds = { minX: number; minY: number; maxX: number; maxY: number };
@@ -279,6 +315,8 @@ export function normalizeNode(value: unknown): VectorNode | null {
   if (handleIn && !samePoint(handleIn, point)) { node.in = handleIn; }
   if (handleOut && !samePoint(handleOut, point)) { node.out = handleOut; }
   if (input?.smooth === true && (node.in || node.out)) { node.smooth = true; }
+  const radius = isNumber(input?.radius) ? Math.min(MAX_VECTOR_RADIUS, Math.round(input!.radius!)) : 0;
+  if (radius > 0 && !node.in && !node.out) { node.radius = radius; }
   return node;
 }
 
@@ -336,7 +374,17 @@ export function normalizeVector(value: Partial<Vector> | null | undefined): Vect
     // Kept only when not the default.
     ...(VECTOR_JOINS.includes(value?.join as VectorJoin) && value!.join !== 'miter' ? { join: value!.join } : {}),
     ...(VECTOR_CAPS.includes(value?.cap as VectorCap) && value!.cap !== 'butt' ? { cap: value!.cap } : {}),
+    ...(toDash(value?.dash) ? { dash: toDash(value?.dash)! } : {}),
+    ...(VECTOR_FILL_PATTERNS.includes(value?.fillPattern as VectorFillPattern) ? { fillPattern: value!.fillPattern } : {}),
+    ...(VECTOR_FILL_PATTERNS.includes(value?.fillPattern as VectorFillPattern) && toColor(value?.fill2) ? { fill2: toColor(value?.fill2) } : {}),
   };
+}
+
+function toDash(value: unknown): [number, number] | null {
+  if (!Array.isArray(value) || !isNumber(value[0]) || !isNumber(value[1])) { return null; }
+  const on = Math.max(1, Math.min(MAX_VECTOR_DASH, Math.round(value[0])));
+  const off = Math.max(0, Math.min(MAX_VECTOR_DASH, Math.round(value[1])));
+  return off > 0 ? [on, off] : null;
 }
 
 /**
@@ -492,6 +540,7 @@ function cloneShapeOnly(shape: VectorShape): VectorShape {
       if (node.in) { copy.in = [...node.in]; }
       if (node.out) { copy.out = [...node.out]; }
       if (node.smooth) { copy.smooth = true; }
+      if (node.radius) { copy.radius = node.radius; }
       return copy;
     }),
   };
@@ -506,6 +555,9 @@ export function cloneVector(vector: Vector): Vector {
     align: vector.align ?? 'center',
     ...(vector.join ? { join: vector.join } : {}),
     ...(vector.cap ? { cap: vector.cap } : {}),
+    ...(vector.dash ? { dash: [vector.dash[0], vector.dash[1]] as [number, number] } : {}),
+    ...(vector.fillPattern ? { fillPattern: vector.fillPattern } : {}),
+    ...(vector.fill2 ? { fill2: vector.fill2 } : {}),
   };
 }
 
@@ -777,6 +829,90 @@ function roundCorners(path: VectorPath, radius: number, middle: VectorPoint): Ve
 }
 
 /**
+ * A path with each rounded corner (a node's `radius`) cut to a circle's
+ * arc touching both its sides, as roundCorners() does for a polygon's: an
+ * anchor where it meets each side, a cubic curve between. Only corner
+ * anchors (no handles) between two straight sides round, each arc at most
+ * halfway along them; an open path's ends stay. The path itself when no
+ * corner rounds, so it's cheap to call on any path before drawing it.
+ */
+export function roundPath(path: VectorPath): VectorPath {
+  const { nodes } = path;
+  const count = nodes.length;
+  const rounds = (index: number) => {
+    const node = nodes[index];
+    if (!node.radius || node.radius <= 0 || node.in || node.out || count < 3) { return false; }
+    if (!path.closed && (index === 0 || index === count - 1)) { return false; }
+    const before = nodes[(index + count - 1) % count];
+    const after = nodes[(index + 1) % count];
+    return !before.out && !after.in;
+  };
+  if (!nodes.some((_, index) => rounds(index))) { return path; }
+  const xs = nodes.map(({ point }) => point[0]);
+  const ys = nodes.map(({ point }) => point[1]);
+  const middle: VectorPoint = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+  const place = (point: VectorPoint): VectorPoint => [roundFrom(point[0], middle[0]), roundFrom(point[1], middle[1])];
+  const result: VectorNode[] = [];
+  const push = (node: VectorNode) => {
+    const last = result[result.length - 1];
+    if (last && samePoint(last.point, node.point)) {
+      // Arcs meeting halfway: one smooth anchor with both handles.
+      if (node.out) { last.out = node.out; }
+      if (last.in && last.out) { last.smooth = true; }
+      return;
+    }
+    result.push(node);
+  };
+  const keep = (node: VectorNode) => {
+    const copy: VectorNode = { point: [...node.point] };
+    if (node.in) { copy.in = [...node.in]; }
+    if (node.out) { copy.out = [...node.out]; }
+    if (node.smooth) { copy.smooth = true; }
+    return copy;
+  };
+  nodes.forEach((node, index) => {
+    if (!rounds(index)) {
+      push(keep(node));
+      return;
+    }
+    const corner = node.point;
+    const before = nodes[(index + count - 1) % count].point;
+    const after = nodes[(index + 1) % count].point;
+    const u = unit(before[0] - corner[0], before[1] - corner[1]);
+    const v = unit(after[0] - corner[0], after[1] - corner[1]);
+    if (!u || !v) {
+      push(keep(node));
+      return;
+    }
+    const angle = Math.acos(Math.max(-1, Math.min(1, u[0] * v[0] + u[1] * v[1])));
+    const half = Math.tan(angle / 2);
+    if (angle > Math.PI - 1e-3 || half < EPSILON) {
+      push(keep(node));
+      return;
+    }
+    const along = Math.min(node.radius! / half, distance(corner, before) / 2, distance(corner, after) / 2);
+    const start = place([corner[0] + u[0] * along, corner[1] + u[1] * along]);
+    const end = place([corner[0] + v[0] * along, corner[1] + v[1] * along]);
+    if (samePoint(start, corner) || samePoint(end, corner) || samePoint(start, end)) {
+      push(keep(node));
+      return;
+    }
+    const sweep = Math.PI - angle;
+    const handle = (4 / 3) * Math.tan(sweep / 4) * along * half;
+    push({ point: start, out: [snapHandle(start[0] - u[0] * handle), snapHandle(start[1] - u[1] * handle)] });
+    push({ point: end, in: [snapHandle(end[0] - v[0] * handle), snapHandle(end[1] - v[1] * handle)] });
+  });
+  if (path.closed) {
+    while (result.length > 1 && samePoint(result[0].point, result[result.length - 1].point)) {
+      const last = result.pop()!;
+      if (last.in) { result[0].in = last.in; }
+      if (result[0].in && result[0].out) { result[0].smooth = true; }
+    }
+  }
+  return { type: 'path', nodes: result, closed: path.closed && result.length > 1 };
+}
+
+/**
  * A polygon's, star's or gear's corners as a closed path of straight
  * lines, see shapeOutline().
  */
@@ -881,7 +1017,8 @@ function roundedRectangleCells(shape: VectorRectangle): Cell[] {
  * A path's segments as cubic curves, from each anchor (and its out
  * handle) to the next (and its in handle). Closed paths end at the first.
  */
-export function pathSegments(shape: VectorPath): Segment[] {
+export function pathSegments(path: VectorPath): Segment[] {
+  const shape = roundPath(path);
   const { nodes } = shape;
   const segments: Segment[] = [];
   const count = shape.closed && nodes.length > 1 ? nodes.length : nodes.length - 1;
@@ -1038,7 +1175,8 @@ function curveCells(segment: Segment): ChainCell[] {
  * the same either side of it draw so, see symmetricLineCells(). Else
  * lines are drawn as the pixel line tool draws them, from their left end.
  */
-export function pathCells(shape: VectorPath, middle?: VectorPoint): Cell[] {
+export function pathCells(path: VectorPath, middle?: VectorPoint): Cell[] {
+  const shape = roundPath(path);
   const { nodes } = shape;
   if (nodes.length === 0) { return []; }
   if (nodes.length === 1) {
@@ -1520,6 +1658,11 @@ function turnSide(before: VectorPoint, after: VectorPoint) {
  * included.
  */
 export function vectorStrokeCells(vector: Vector): Cell[] {
+  const solid = solidStrokeCells(vector);
+  return vector.dash ? dashCells(vector.shape, solid, vector.dash, vector.weight ?? 1) : solid;
+}
+
+function solidStrokeCells(vector: Vector): Cell[] {
   const { shape } = vector;
   const weight = vector.weight ?? 1;
   if (weight <= 1) { return shapeCells(shape); }
@@ -1534,6 +1677,95 @@ export function vectorStrokeCells(vector: Vector): Cell[] {
     return hole ? mergeCells(outline, bandStrokeCells(hole, weight, holeAlign(align), undefined, style)) : outline;
   }
   return bandStrokeCells(shape, weight, align, undefined, style);
+}
+
+/**
+ * A shape's true outline as lines, one for each part (a gear's hole
+ * apart), from its first anchor or corner, see dashCells().
+ */
+function outlineLines(shape: VectorShape): VectorPoint[][] {
+  if (shape.type === 'rectangle') {
+    if (!isSquareRectangle(shape)) { return outlineLines(rectanglePath(shape)); }
+    const [x0, y0] = shape.from;
+    const [x1, y1] = shape.to;
+    return [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]];
+  }
+  if (isParametricShape(shape)) {
+    const hole = gearHole(shape);
+    return [...outlineLines(shapeOutline(shape)), ...(hole ? outlineLines(hole) : [])];
+  }
+  const { points } = strokeOutline(shape);
+  if (shape.type === 'path' && shape.closed && points.length > 1) {
+    points.push(points[0]);
+  }
+  return points.length ? [points] : [];
+}
+
+/**
+ * The stroke's `cells` in dashes: counting the shape's one pixel outline
+ * along its true outline from its first anchor, `on` stroke widths drawn
+ * then `off` left out, over and over. A wider stroke's pixels go with
+ * the outline pixel nearest along it, so each dash is cut square across.
+ */
+export function dashCells(shape: VectorShape, cells: Cell[], [on, off]: [number, number], weight = 1): Cell[] {
+  const lines = outlineLines(shape);
+  if (lines.length === 0 || off <= 0) { return cells; }
+  const lengths = lines.map((line) => {
+    const along = [0];
+    for (let i = 1; i < line.length; i++) {
+      along.push(along[i - 1] + distance(line[i - 1], line[i]));
+    }
+    return along;
+  });
+  // The part and distance along it of the outline's nearest point.
+  const place = ({ x, y }: Cell) => {
+    let best = { part: 0, at: 0, gap: Infinity };
+    lines.forEach((line, part) => {
+      for (let i = 1; i < line.length; i++) {
+        const [ax, ay] = line[i - 1];
+        const [bx, by] = line[i];
+        const dx = bx - ax;
+        const dy = by - ay;
+        const size = dx * dx + dy * dy;
+        const t = size > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / size)) : 0;
+        const gap = Math.hypot(ax + dx * t - x, ay + dy * t - y);
+        if (gap < best.gap - EPSILON) {
+          best = { part, at: lengths[part][i - 1] + Math.sqrt(size) * t, gap };
+        }
+      }
+    });
+    return best;
+  };
+  const step = Math.max(1, Math.round(weight));
+  const period = (on + off) * step;
+  // Outline pixels in order along each part.
+  const outline = new Map<string, number>();
+  const ranks: { at: number; rank: number }[][] = lines.map(() => []);
+  const sorted = shapeCells(shape).map((cell) => ({ cell, ...place(cell) })).sort((a, b) => a.part - b.part || a.at - b.at);
+  sorted.forEach(({ cell, part, at }) => {
+    const key = `${cell.x},${cell.y}`;
+    if (outline.has(key)) { return; }
+    const rank = ranks[part].length;
+    outline.set(key, rank);
+    ranks[part].push({ at, rank });
+  });
+  const drawn = (rank: number) => rank % period < on * step;
+  return cells.filter((cell) => {
+    const own = outline.get(`${cell.x},${cell.y}`);
+    if (own !== undefined) { return drawn(own); }
+    const { part, at } = place(cell);
+    const list = ranks[part];
+    if (list.length === 0) { return true; }
+    // Nearest outline pixel along the outline.
+    let low = 0;
+    let high = list.length - 1;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (list[middle].at < at) { low = middle + 1; } else { high = middle; }
+    }
+    const nearest = low > 0 && Math.abs(list[low - 1].at - at) <= Math.abs(list[low].at - at) ? list[low - 1] : list[low];
+    return drawn(nearest.rank);
+  });
 }
 
 // A hole's inside is outside its shape: its stroke lies the other way.
@@ -1559,7 +1791,7 @@ export function vectorFillCells(vector: Vector): Cell[] {
         insideCells(bandStrokeCells(hole, weight, 'center', undefined, style)),
       );
     }
-    return enclosedCells(vectorStrokeCells(vector));
+    return enclosedCells(solidStrokeCells(vector));
   }
   return shapeFillCells(shape);
 }
@@ -1577,7 +1809,14 @@ export function renderVector(vector: Vector, width: number, height: number): num
       }
     });
   };
-  if (vector.fill) {
+  if (vector.fill && vector.fillPattern) {
+    const second = vector.fill2 ?? 0;
+    vectorFillCells(vector).forEach(({ x, y }) => {
+      if (x >= 0 && y >= 0 && x < width && y < height) {
+        grid[y][x] = fillPatternAt(vector.fillPattern, x, y) ? vector.fill : second;
+      }
+    });
+  } else if (vector.fill) {
     paint(vectorFillCells(vector), vector.fill);
   }
   if (vector.stroke) {
@@ -1653,6 +1892,7 @@ function translateShapeOnly(shape: VectorShape, dx: number, dy: number): VectorS
       if (node.in) { moved.in = move(node.in); }
       if (node.out) { moved.out = move(node.out); }
       if (node.smooth) { moved.smooth = true; }
+      if (node.radius) { moved.radius = node.radius; }
       return moved;
     }),
   };
@@ -1771,6 +2011,7 @@ export function toggleSmooth(shape: VectorPath, index: number): VectorPath {
   const copy = cloneShape(shape) as VectorPath;
   const node = copy.nodes[index];
   if (!node) { return copy; }
+  delete node.radius;
   if (node.in || node.out) {
     delete node.in;
     delete node.out;
@@ -1952,8 +2193,9 @@ export function shapePathData(shape: VectorShape, place: (point: VectorPoint) =>
     return `M${format([Math.min(x0, x1), cy])}A${rx},${ry} 0 1 0 ${format([Math.max(x0, x1), cy])}A${rx},${ry} 0 1 0 ${format([Math.min(x0, x1), cy])}Z`;
   }
   if (shape.nodes.length === 0) { return ''; }
-  let data = `M${format(shape.nodes[0].point)}`;
-  pathSegments(shape).forEach(([, c1, c2, p3]) => {
+  const path = roundPath(shape);
+  let data = `M${format(path.nodes[0].point)}`;
+  pathSegments(path).forEach(([, c1, c2, p3]) => {
     data += `C${format(c1)} ${format(c2)} ${format(p3)}`;
   });
   return shape.closed && shape.nodes.length > 1 ? `${data}Z` : data;
@@ -1970,6 +2212,7 @@ export function reversePath(shape: VectorPath): VectorPath {
     if (node.out) { flipped.in = node.out; }
     if (node.in) { flipped.out = node.in; }
     if (node.smooth) { flipped.smooth = true; }
+    if (node.radius) { flipped.radius = node.radius; }
     return flipped;
   });
   return copy;
