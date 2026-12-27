@@ -1582,11 +1582,50 @@ export default class PgInputPixelEditor extends HTMLElement {
   }
 
   /**
-   * Whether pointerDown() takes a press from outside the canvas.
+   * Whether pointerDown() would take a press from outside the canvas at
+   * `event`'s position, its buttons left out (ex: hovering there). Changes
+   * nothing.
    */
-  #takesOutsidePress(event: PointerEvent) {
+  takesPointerDown(event: PointerEvent): boolean {
+    return this.#takesOutsidePress(event, true);
+  }
+
+  // The stamp shown from outside the canvas, see pointerHover().
+  #outsideHover = false;
+
+  /**
+   * The pointer over the space around the canvas, not pressed, passed on
+   * by the host; `null` once it is gone (ex: over another editor). The
+   * stamp shows the part of it that would land on the canvas. True when a
+   * press there would be taken (see takesPointerDown()), ex: for the
+   * host's cursor.
+   */
+  pointerHover(event: PointerEvent | null): boolean {
+    const shown = this.#outsideHover;
+    this.#outsideHover = false;
+    if (event && this.#inputMode === InputMode.Stamp && !this.#isPressed && this.#wired) {
+      const [x, y] = this.#getCell(event, false);
+      const cells = this.#inputStamp
+        .map(([dx, dy]) => ({ x: x + dx, y: y + dy }))
+        .filter((cell) => cell.x >= 0 && cell.y >= 0 && cell.x < this.width && cell.y < this.height);
+      if (cells.length) {
+        this.#setStampPreview(cells);
+        this.#outsideHover = true;
+      }
+    }
+    if (shown && !this.#outsideHover) {
+      this.#clearStampPreview();
+    }
+    return !!event && this.#takesOutsidePress(event, true);
+  }
+
+  /**
+   * Whether pointerDown() takes a press from outside the canvas; `hover`:
+   * whatever buttons are down.
+   */
+  #takesOutsidePress(event: PointerEvent, hover = false) {
     if (!this.#wired || this.#gridEditing || this.#data.length === 0) { return false; }
-    if (event.buttons !== 1 && event.buttons !== 32) { return false; }
+    if (!hover && event.buttons !== 1 && event.buttons !== 32) { return false; }
     if (this.#vectorToolOf(this.#inputMode)) { return true; }
     switch (this.#inputMode) {
       case InputMode.Cursor:
@@ -1618,6 +1657,19 @@ export default class PgInputPixelEditor extends HTMLElement {
     return this.#isPressed && !this.#move && (this.#inputMode === InputMode.Pixel
       || this.#inputMode === InputMode.Erase
       || this.#inputMode === InputMode.Stamp);
+  }
+
+  /**
+   * Whether a line, rectangle or ellipse of pixels is being dragged out:
+   * another editor the host shows next to this one can draw its part of
+   * it too (pointerDown() with the press that started it).
+   */
+  isDrawingShape() {
+    return this.#isPressed && !this.#move && (this.#inputMode === InputMode.Line
+      || this.#inputMode === InputMode.Rectangle
+      || this.#inputMode === InputMode.RectangleOutline
+      || this.#inputMode === InputMode.Ellipse
+      || this.#inputMode === InputMode.EllipseOutline);
   }
 
   /**
@@ -3434,12 +3486,33 @@ export default class PgInputPixelEditor extends HTMLElement {
   }
 
   /**
+   * Where dragged points may go: vectorArea() grown by `margin`, and to
+   * take in `kept`, points already past it (ex: the canvas was made
+   * smaller), so dragging one moves it back in but never jumps it.
+   */
+  #pointArea(margin: number, kept: (VectorPoint | null | undefined)[] = []) {
+    const area = vectorArea(this.width, this.height);
+    let minX = area.minX - margin;
+    let minY = area.minY - margin;
+    let maxX = area.maxX + margin;
+    let maxY = area.maxY + margin;
+    kept.forEach((point) => {
+      if (!point) { return; }
+      minX = Math.min(minX, point[0]);
+      maxX = Math.max(maxX, point[0]);
+      minY = Math.min(minY, point[1]);
+      maxY = Math.max(maxY, point[1]);
+    });
+    return { minX, minY, maxX, maxY };
+  }
+
+  /**
    * Nearest pixel, within reach of the canvas (see vectorArea()), for
    * anchors and corners. Points past the edge are kept, only the part on
-   * the canvas is drawn.
+   * the canvas is drawn. `kept`: see #pointArea().
    */
-  #clampAnchor([x, y]: VectorPoint): VectorPoint {
-    const area = vectorArea(this.width, this.height);
+  #clampAnchor([x, y]: VectorPoint, kept: (VectorPoint | null | undefined)[] = []): VectorPoint {
+    const area = this.#pointArea(0, kept);
     return [
       Math.max(area.minX, Math.min(area.maxX, snapAnchor(x))),
       Math.max(area.minY, Math.min(area.maxY, snapAnchor(y))),
@@ -3448,13 +3521,13 @@ export default class PgInputPixelEditor extends HTMLElement {
 
   /**
    * Nearest quarter pixel, at most half a pixel past the anchors' reach,
-   * for curve handles.
+   * for curve handles. `kept`: see #pointArea().
    */
-  #clampHandle([x, y]: VectorPoint): VectorPoint {
-    const area = vectorArea(this.width, this.height);
+  #clampHandle([x, y]: VectorPoint, kept: (VectorPoint | null | undefined)[] = []): VectorPoint {
+    const area = this.#pointArea(0.5, kept);
     return [
-      Math.max(area.minX - 0.5, Math.min(area.maxX + 0.5, snapHandle(x))),
-      Math.max(area.minY - 0.5, Math.min(area.maxY + 0.5, snapHandle(y))),
+      Math.max(area.minX, Math.min(area.maxX, snapHandle(x))),
+      Math.max(area.minY, Math.min(area.maxY, snapHandle(y))),
     ];
   }
 
@@ -3960,7 +4033,7 @@ export default class PgInputPixelEditor extends HTMLElement {
         const target = event.shiftKey && neighbor && neighbor !== node
           ? snapVectorAngle(neighbor.point, offset)
           : offset;
-        const to = this.#clampAnchor(target);
+        const to = this.#clampAnchor(target, [node.point]);
         if (drag.nodes.length <= 1) {
           return moveNode(before, drag.index, to);
         }
@@ -3972,8 +4045,8 @@ export default class PgInputPixelEditor extends HTMLElement {
         // On a pixel's center or a grid line, within the anchors' reach.
         // Back on (or next to) the middle of its box: none, following its
         // points.
-        const area = vectorArea(this.width, this.height);
-        const clamp = (value: number, min: number, max: number) => Math.max(min - 0.5, Math.min(max + 0.5, value));
+        const area = this.#pointArea(0.5, [before.origin]);
+        const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
         const point_: VectorPoint = [
           snapOrigin(clamp(point[0], area.minX, area.maxX)),
           snapOrigin(clamp(point[1], area.minY, area.maxY)),
@@ -3987,7 +4060,7 @@ export default class PgInputPixelEditor extends HTMLElement {
         if (before.type !== 'path') { return null; }
         const node = before.nodes[drag.index];
         if (!node) { return null; }
-        const handle = this.#clampHandle(event.shiftKey ? snapVectorAngle(node.point, point) : point);
+        const handle = this.#clampHandle(event.shiftKey ? snapVectorAngle(node.point, point) : point, [node[drag.kind]]);
         return moveHandle(before, drag.index, drag.kind, handle, event.altKey);
       }
       case 'box': {
@@ -4000,7 +4073,8 @@ export default class PgInputPixelEditor extends HTMLElement {
         let maxY = Math.max(before.from[1], before.to[1]);
         const centerX = (minX + maxX) / 2;
         const centerY = (minY + maxY) / 2;
-        let [x, y] = this.#clampAnchor(this.#snapPoint(point, event));
+        const corners = [before.from, before.to];
+        let [x, y] = this.#clampAnchor(this.#snapPoint(point, event), corners);
         // Shift on a corner keeps the shape's proportions.
         if (event.shiftKey && sideX !== 0 && sideY !== 0) {
           const width = Math.max(1, maxX - minX);
@@ -4024,8 +4098,8 @@ export default class PgInputPixelEditor extends HTMLElement {
         }
         return withBox(
           before,
-          this.#clampAnchor([Math.min(minX, maxX), Math.min(minY, maxY)]),
-          this.#clampAnchor([Math.max(minX, maxX), Math.max(minY, maxY)]),
+          this.#clampAnchor([Math.min(minX, maxX), Math.min(minY, maxY)], corners),
+          this.#clampAnchor([Math.max(minX, maxX), Math.max(minY, maxY)], corners),
         );
       }
       case 'penNode':
@@ -4371,6 +4445,9 @@ export default class PgInputPixelEditor extends HTMLElement {
     const vector = layer?.vector;
     const draft = this.#vectorDraft;
     const shown = !!(vector || draft);
+    // For the host: its anchors and handles can be past the canvas edge,
+    // ex: to show them over what is around it.
+    this.toggleAttribute('vector-editing', shown);
     this.$vector.classList.toggle('hide', !shown);
     this.$wrapper.classList.toggle('vector-editing', !!vector);
     if (!shown) {

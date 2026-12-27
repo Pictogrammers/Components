@@ -325,6 +325,11 @@ describe('editing', () => {
     expect(clampNodesMove(shape, [0, 1], -30, 30, 8, 8)).toEqual([-17, 18]);
     // Anchors not moved don't count.
     expect(clampNodesMove(shape, [0], 0, -20, 8, 8)).toEqual([0, -17]);
+    // Already past it (ex: the frame was made smaller): never further
+    // out, back in freely.
+    const far = path([{ point: [-30, 1] }, { point: [2, 2] }]);
+    expect(clampNodesMove(far, [0, 1], -5, 0, 8, 8)).toEqual([0, 0]);
+    expect(clampNodesMove(far, [0, 1], 5, 0, 8, 8)).toEqual([5, 0]);
     expect(clampNodesMove(shape, [], 2, 2, 8, 8)).toEqual([0, 0]);
   });
 

@@ -693,4 +693,65 @@ describe('pg-input-pixel-editor past the canvas edge', () => {
     up([-2, 3]);
   });
 
+  it('keeps points left past the reach (ex: on a canvas made smaller) where they are, moving them back in', () => {
+    component.inputModeCursor();
+    const layer = addPath([[-30, 1], [5, 1], [5, 5]]);
+    const anchor = () => component.$vector.querySelector('[data-kind="anchor"][data-index="0"]')!;
+    // Further out: stays.
+    anchor().dispatchEvent(down([-30, 1]));
+    move([-34, 1]);
+    up([-34, 1]);
+    expect(nodes(layer)[0]).toEqual([-30, 1]);
+    // Back in: as far as dragged, not to the reach first.
+    anchor().dispatchEvent(down([-30, 1]));
+    move([-24, 2]);
+    up([-24, 2]);
+    expect(nodes(layer)[0]).toEqual([-24, 2]);
+    // The arrow keys too.
+    component.setLayerVector(layer, { shape: { type: 'path', closed: false, nodes: [{ point: [-30, 1] }, { point: [5, 1] }] } } as any);
+    component.setVectorNodes([0]);
+    const key = (name: string) => component.$wrapper.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+    key('ArrowLeft');
+    expect(nodes(layer)[0]).toEqual([-30, 1]);
+    key('ArrowRight');
+    expect(nodes(layer)[0]).toEqual([-29, 1]);
+  });
+
+  it('tells the host what a press around it would do, without doing it', () => {
+    component.inputModeCursor();
+    const layer = addPath([[-4, 1], [5, 1], [5, 5]]);
+    expect(component.hasAttribute('vector-editing')).toBe(true);
+    const before = JSON.stringify(nodes(layer));
+    expect(component.takesPointerDown(down([-2, 1]))).toBe(true);
+    expect(component.pointerHover(down([-2, 1], { buttons: 0 }))).toBe(true);
+    expect(component.takesPointerDown(down([-8, 8]))).toBe(false);
+    expect(component.pointerHover(down([-8, 8], { buttons: 0 }))).toBe(false);
+    expect(component.pointerHover(null)).toBe(false);
+    expect(JSON.stringify(nodes(layer))).toBe(before);
+    component.editVector(null);
+    expect(component.hasAttribute('vector-editing')).toBe(false);
+    // The stamp: taken, its part on the canvas shown.
+    component.addLayer({ name: 'Layer 1', type: 'pixel' } as any);
+    component.selectLayers([component.getData().length - 1]);
+    component.inputModeStamp([[0, 0], [1, 0], [2, 0]]);
+    expect(component.pointerHover(down([-2, 3], { buttons: 0 }))).toBe(true);
+    expect(component.pointerHover(null)).toBe(false);
+  });
+
+  it('says while a line, rectangle or ellipse of pixels is dragged out', () => {
+    component.addLayer({ name: 'Layer 1', type: 'pixel' } as any);
+    component.selectLayers([component.getData().length - 1]);
+    component.inputModeRectangle();
+    expect(component.pointerDown(down([-3, -3]))).toBe(true);
+    expect(component.isDrawingShape()).toBe(true);
+    expect(component.isStroking()).toBe(false);
+    move([2, 2]);
+    up([2, 2]);
+    expect(component.isDrawingShape()).toBe(false);
+    // Only its part on the canvas.
+    expect(component.getColorAt(0, 0)).toBe(1);
+    expect(component.getColorAt(2, 2)).toBe(1);
+    expect(component.getColorAt(3, 3)).toBe(0);
+  });
+
 });

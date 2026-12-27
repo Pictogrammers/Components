@@ -166,6 +166,9 @@ See usage for each method below.
 | `isStroking()` | -  | Whether a freehand stroke (pencil, eraser, stamp) is being drawn. |
 | `endStroke()` | -  | End the freehand stroke being drawn, keeping what it painted, as if released, ex: the pointer went on to draw in another editor. |
 | `isDrawingPath()` | -  | Whether the pen is drawing a path: its next anchor can go past the edge, so pass presses from outside to this editor first. |
+| `isDrawingShape()` | -  | Whether a line, rectangle or ellipse of pixels is being dragged out: another editor next to this one can draw its part of it (`pointerDown()` with the press that started it). |
+| `takesPointerDown(event)` | -  | Whether `pointerDown()` would take a press at `event`'s position, its buttons left out. Changes nothing. |
+| `pointerHover(event)` | -  | The pointer over the space around the canvas, not pressed; `null` once it is gone. The stamp shows its part that would land on the canvas. Returns `takesPointerDown(event)`, ex: for the host's cursor. |
 | `setOnionSkins(skins)` | -  | Faint images drawn under the pixels, ex: the frames before and after this one in an animation. Each `{ grid, tint?, opacity? }`: color indexes at the editor's size, an optional `[r, g, b]` mixed into each color, and an opacity (default `0.3`). Pass `[]` to remove them. |
 | `setGuides(guides)` / `getGuides()` | -  | Guides relative to an edge, `{ edge: 'top' \| 'right' \| 'bottom' \| 'left', offset, slice? }[]`. See [Grid](#grid). |
 | `addGuide(edge, offset)` | -  | Add a guide. Returns its index, or `-1` when invalid. |
@@ -515,7 +518,11 @@ handles half a pixel more; `vectorArea(width, height)` gives that box
 and `vectorReach()` the distance. Dragging, nudging and drawing stop
 there. Anchors and handles past the edge are shown and can be dragged;
 the host passes on presses on a shape's outline past the edge, see
-below.
+below. Points already further out (ex: the canvas was made smaller)
+stay where they are: dragged or nudged they move back in, never further
+out, and never jump in. While a vector is edited (or the pen draws) the
+element has the `vector-editing` attribute, ex: for the host to show
+what is past its edge over its neighbors.
 
 ### Presses Outside the Canvas
 
@@ -536,12 +543,19 @@ which handles them as if past the canvas edge, `event`'s `clientX`,
 - Never fill, eyedropper, magic wand, gradient, pattern or reference,
   which need a pixel, nor a locked or hidden layer, or while grid editing.
 
+Hovering around the canvas, pass the pointer to `pointerHover()` (and
+`null` once it leaves), so the stamp shows the part of it a press would
+paint; its result tells the host to show a move cursor over a shape it
+would drag.
+
 A freehand stroke can go on in another editor: while `isStroking()`,
 call `endStroke()` on this one and `pointerDown()` on the other with
 the pointer's last position, then its `handlePointerMove()` with the
 current one, so the stroke comes in from its edge. Each editor's part is
-its own `change`. While `isDrawingPath()`, pass presses outside to the
-editor drawing the path. The pen's next segment follows the pointer
+its own `change`. While `isDrawingShape()`, an editor the shape reaches
+can draw its part: `pointerDown()` with the press that started it, then
+`handlePointerMove()`; it draws its part on release. While
+`isDrawingPath()`, pass presses outside to the editor drawing the path. The pen's next segment follows the pointer
 outside the canvas too.
 
 ```typescript
