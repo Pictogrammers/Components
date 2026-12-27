@@ -131,7 +131,7 @@ export type { BrushShape, Gradient, GradientDither, GradientPoint, GradientShape
 
 export type { Pattern, PatternPoint } from './utils/pattern';
 
-export type { Vector, VectorAlign, VectorNode, VectorPoint, VectorShape } from './utils/vector';
+export type { Vector, VectorAlign, VectorCap, VectorJoin, VectorNode, VectorPoint, VectorShape } from './utils/vector';
 
 export type { Reference, ReferenceBox, ReferenceSlices } from './utils/reference';
 
@@ -193,6 +193,9 @@ type VectorDraft = {
   shape: VectorShape;
   // The path layer the pen draws on from, else a new layer is added.
   target: Layer | null;
+  // Drawn on from an end anchor clicked with the cursor, see
+  // #continuePath(): that anchor and how many the path had.
+  continued?: { index: number; count: number };
 };
 
 // Dragging with the vector tools: drawing a new shape (`draw`), the pen
@@ -3599,10 +3602,34 @@ export default class PgInputPixelEditor extends HTMLElement {
       tool: 'pen',
       target: layer,
       shape: index === 0 ? reversePath(shape) : cloneShape(shape),
+      continued: { index, count: shape.nodes.length },
     };
     this.#vectorNodes = [];
     this.#previewVectorDraft();
     this.dispatchEvent(new CustomEvent('inputmodechange', { detail: { mode: 'vectorPen' } }));
+  }
+
+  /**
+   * Enter or Escape: finish the path being drawn. One drawn on from an
+   * end anchor clicked with the cursor, with nothing added, goes back to
+   * the cursor with that anchor picked (`inputmodechange` tells the host).
+   */
+  #endVectorDraft() {
+    const draft = this.#vectorDraft;
+    const continued = draft?.continued;
+    const unchanged = !!draft && !!continued && draft.shape.type === 'path' && !draft.shape.closed
+      && draft.shape.nodes.length === continued.count && this.#vectorLayer === draft.target;
+    if (!unchanged) {
+      this.#finishVectorDraft();
+      return;
+    }
+    this.#vectorDraft = null;
+    this.#vectorHover = null;
+    this.#clearShapePreview();
+    this.#setInputMode(InputMode.Cursor);
+    this.#vectorNodes = [continued!.index];
+    this.#renderVectorEdit();
+    this.dispatchEvent(new CustomEvent('inputmodechange', { detail: { mode: 'cursor' } }));
   }
 
   /**
@@ -3968,6 +3995,8 @@ export default class PgInputPixelEditor extends HTMLElement {
       fill: 0,
       weight: target?.weight,
       align: target?.align,
+      join: target?.join,
+      cap: target?.cap,
     }, this.width, this.height);
     this.#previewGrid(grid);
     this.#renderVectorEdit();
@@ -4000,7 +4029,7 @@ export default class PgInputPixelEditor extends HTMLElement {
           return true;
         }
         if (draft) {
-          this.#finishVectorDraft();
+          this.#endVectorDraft();
           return true;
         }
         if (this.#vectorNodes.length) {
@@ -4014,7 +4043,7 @@ export default class PgInputPixelEditor extends HTMLElement {
       case 'Enter':
         if (!draft) { return false; }
         event.preventDefault();
-        this.#finishVectorDraft();
+        this.#endVectorDraft();
         return true;
       case 'Backspace':
       case 'Delete': {

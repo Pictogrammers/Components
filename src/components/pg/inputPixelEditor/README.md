@@ -45,7 +45,7 @@ import PgInputPixelEditor, {
 | `vectorchange` |         | `{ detail: { index, vector } }` — a vector's shape changed on the canvas (not fired by `setLayerVector()`) |
 | `vectoredit` |           | `{ detail: { index: null } }` — Escape stopped editing a vector layer (not fired by `editVector()`) |
 | `vectordelete` |         | `{ detail: { index } }` — Delete pressed on the edited vector layer with no anchor picked (or fewer than two would be left): remove the layer |
-| `inputmodechange` |      | `{ detail: { mode: 'vectorPen' } }` — the editor took a tool itself: a click (no drag) with the cursor on an open path's first or last anchor draws on from it with the pen. Pick the host's pen tool too; calling `inputModeVectorPen()` keeps the path being drawn |
+| `inputmodechange` |      | `{ detail: { mode: 'vectorPen' \| 'cursor' } }` — the editor took a tool itself: a click (no drag) with the cursor on an open path's first or last anchor draws on from it with the pen (`vectorPen`); Enter or Escape before adding an anchor goes back to the cursor with that end picked (`cursor`). Pick the host's tool too; calling `inputModeVectorPen()` keeps the path being drawn |
 | `referencechange` |      | `{ detail: { index, reference } }` — a reference was moved or resized on the canvas or with the arrow keys (not fired by `setLayerReference()`) |
 | `referenceedit` |        | `{ detail: { index: null } }` — Escape, or a press on no reference in reference input mode, stopped editing a reference (not fired by `editReference()`) |
 | `referencedelete` |      | `{ detail: { index } }` — Delete pressed on the edited reference: remove the layer |
@@ -126,9 +126,9 @@ See usage for each method below.
 | `getVectorNode()` | -  | Anchor last picked in the edited path, or `null`. |
 | `getVectorNodes()` | -  | Anchors picked in the edited path, the last picked last. |
 | `setVectorNodes(indexes)` | -  | Pick anchors of the edited path, ex: all of them. |
-| `setVectorRadius(radius)` / `getVectorRadius()` | -  | Corner radius, in whole pixels, of the rectangles, polygons and stars the shape tools draw; `0` (default) for sharp corners. |
+| `setVectorRadius(radius)` / `getVectorRadius()` | -  | Corner radius, in whole pixels, of the rectangles, polygons, stars and gears the shape tools draw; `0` (default) for sharp corners. |
 | `setVectorOptions(options)` / `getVectorOptions()` | -  | What the shape tools draw with: `{ radius, sides, points, inner, teeth, depth, hole }`, see [Vector Layers](#vector-layers). Settings left out are kept. |
-| `getLayerVector(index)` | -  | A vector layer's `{ shape, stroke, fill, weight, align }`, `null` for other layers. |
+| `getLayerVector(index)` | -  | A vector layer's `{ shape, stroke, fill, weight, align, join?, cap? }`, `null` for other layers. |
 | `setLayerVector(index, vector)` | -  | Change some or all of a vector layer's settings and redraw its pixels. Points are snapped. |
 | `finishVectorPath()` | -  | Finish the path the pen is drawing, as Enter does. |
 | `rasterizeLayer(index)` | -  | Make a gradient, pattern, vector or reference layer a pixel layer, keeping its pixels. |
@@ -363,8 +363,11 @@ A fill covers the outline and every pixel it encloses; only closed shapes
 fill. See `utils/vector.ts`.
 
 `weight` widens the stroke (1 to 64 pixels): it covers the pixels whose
-centers lie within half the weight of the true outline, with mitered
-corners and ends cut square half a pixel past the end anchors. Closed
+centers lie within half the weight of the true outline. `join` turns its
+corners: `'miter'` (default, pointed, rounded past 4 half widths),
+`'round'` or `'bevel'`; `cap` ends open paths: `'butt'` (default, cut
+square half a pixel past the end anchor), `'round'` or `'square'` (half
+the weight past it). Both are left out of the vector when the default. Closed
 shapes take `align`: `'center'` (default), `'inner'` or `'outer'`, where
 the one pixel outline becomes the stroke's outer or inner edge. A centered
 stroke of even weight can't sit evenly on pixel centers, so its outline
@@ -390,6 +393,8 @@ this.$input.addLayer({
     fill: 2, // inside color index, 0 for none
     weight: 1, // stroke width in pixels, optional
     align: 'center', // closed shapes: 'center', 'inner' or 'outer', optional
+    join: 'round', // 'miter', 'round' or 'bevel', optional
+    cap: 'round', // open paths: 'butt', 'round' or 'square', optional
   },
 });
 this.$input.setLayerVector(1, { fill: 3, weight: 2, align: 'inner' });
@@ -410,7 +415,7 @@ from them, stretched to fill their box (`shapeOutline()`):
 - `{ type: 'polygon', from, to, sides, radius? }`: 3 to 64 corners.
 - `{ type: 'star', from, to, points, inner, radius? }`: 3 to 64 points,
   the inner corners `inner` percent (1 to 100) as far from the middle.
-- `{ type: 'gear', from, to, teeth, depth, hole }`: 3 to 64 teeth standing
+- `{ type: 'gear', from, to, teeth, depth, hole, radius? }`: 3 to 64 teeth standing
   out `depth` percent (1 to 90) of its radius, and a round hole `hole`
   percent (0 for none, up to 90) of it, no larger than most of the gear
   inside its teeth. Its fill covers the hole's outline, as any shape's;
@@ -421,11 +426,14 @@ pixel (a pixel's center or a grid line). Left out, it is the middle of
 the shape's box (`defaultOrigin()`), so it follows as anchors are added
 or moved; `shapeOrigin()` gives either. Once set it stays put while the
 shape's points change, and moves with the shape when it is moved.
+Resized (`withBox()`), it keeps its place in the box, ex: a quarter of
+the way across stays a quarter of the way across.
 `withOrigin(shape, point)` sets it, `null` puts it back. The editor
 doesn't turn shapes itself; the host does, about `shapeOrigin()`.
 
-A polygon's or star's optional `radius` (whole pixels, left out for sharp
-corners) rounds every corner, a star's inner ones too: a circle's arc of
+A polygon's, star's or gear's optional `radius` (whole pixels, left out
+for sharp corners) rounds every corner, a star's inner ones and a gear's
+roots too (not its hole): a circle's arc of
 that radius touching both sides (one cubic curve), from an anchor on
 each side on the nearest pixel. On short sides the arcs are smaller,
 meeting halfway at most; a corner too wide for the radius to move off its
@@ -448,7 +456,8 @@ The vector tools draw a new shape (and dispatch `vectoradd`):
   Without a path drawn, clicking the edited path's outline adds an anchor
   there; clicking an open end draws on from it. With the cursor, a click
   (no drag) on an open end takes the pen to draw on from it
-  (`inputmodechange`).
+  (`inputmodechange`); Enter or Escape before adding an anchor goes back
+  to the cursor with that end picked (`inputmodechange` again).
 - Line, rectangle, ellipse, polygon, star, gear: drag. Shift locks lines
   (and pen segments and handles) horizontal, vertical, 45° or 2:1, makes
   squares and circles, and polygons, stars and gears in their own

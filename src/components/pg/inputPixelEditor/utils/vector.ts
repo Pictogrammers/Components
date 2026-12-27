@@ -104,6 +104,9 @@ export type VectorGear = {
   depth: number;
   // A round hole in the middle, its radius percent of the gear's; 0 none.
   hole: number;
+  // Corner radius in pixels (tooth tips and roots), left out for sharp
+  // corners, see shapeOutline().
+  radius?: number;
   rotation?: number;
   // Where it turns about, on a whole or half pixel. Left out: the middle
   // of its box, following its points, see shapeOrigin().
@@ -137,8 +140,8 @@ export type VectorShape = VectorBox | VectorPath;
 
 /**
  * Settings the shape tools draw with, see toolShape(): a rectangle's,
- * polygon's or star's corner radius, a polygon's sides, a star's points and inner radius, a
- * gear's teeth, their depth and its hole.
+ * polygon's, star's or gear's corner radius, a polygon's sides, a star's
+ * points and inner radius, a gear's teeth, their depth and its hole.
  */
 export type VectorShapeOptions = {
   radius: number;
@@ -178,6 +181,22 @@ export type VectorAlign = 'center' | 'inner' | 'outer';
 
 export const VECTOR_ALIGNS: VectorAlign[] = ['center', 'inner', 'outer'];
 
+/**
+ * How a stroke wider than a pixel turns a corner: pointed (cut past 4 half
+ * widths, as SVG does), round or cut straight across.
+ */
+export type VectorJoin = 'miter' | 'round' | 'bevel';
+
+export const VECTOR_JOINS: VectorJoin[] = ['miter', 'round', 'bevel'];
+
+/**
+ * How an open path's stroke wider than a pixel ends: at its end anchor's
+ * pixel, round, or square half its width past the anchor.
+ */
+export type VectorCap = 'butt' | 'round' | 'square';
+
+export const VECTOR_CAPS: VectorCap[] = ['butt', 'round', 'square'];
+
 // Widest stroke, in pixels.
 export const MAX_VECTOR_WEIGHT = 64;
 
@@ -194,6 +213,10 @@ export type Vector = {
   weight?: number;
   // 'center' when left out.
   align?: VectorAlign;
+  // 'miter' when left out.
+  join?: VectorJoin;
+  // 'butt' when left out, open paths only.
+  cap?: VectorCap;
 };
 
 // Pixel range (included) of a shape.
@@ -310,6 +333,9 @@ export function normalizeVector(value: Partial<Vector> | null | undefined): Vect
     fill: toColor(value?.fill),
     weight: isNumber(weight) ? Math.max(1, Math.min(MAX_VECTOR_WEIGHT, Math.round(weight))) : 1,
     align: VECTOR_ALIGNS.includes(value?.align as VectorAlign) ? value!.align : 'center',
+    // Kept only when not the default.
+    ...(VECTOR_JOINS.includes(value?.join as VectorJoin) && value!.join !== 'miter' ? { join: value!.join } : {}),
+    ...(VECTOR_CAPS.includes(value?.cap as VectorCap) && value!.cap !== 'butt' ? { cap: value!.cap } : {}),
   };
 }
 
@@ -369,7 +395,7 @@ export function toolShape(
     case 'star':
       return { type, ...corners, points: settings.points, inner: settings.inner, ...rounded, ...turned };
     case 'gear':
-      return { type, ...corners, teeth: settings.teeth, depth: settings.depth, hole: settings.hole, ...turned };
+      return { type, ...corners, teeth: settings.teeth, depth: settings.depth, hole: settings.hole, ...rounded, ...turned };
   }
 }
 
@@ -382,16 +408,30 @@ export function shapeOptions(shape: VectorShape): Partial<VectorShapeOptions> {
     case 'rectangle': return { radius: shape.radius ?? 0 };
     case 'polygon': return { sides: shape.sides, radius: shape.radius ?? 0 };
     case 'star': return { points: shape.points, inner: shape.inner, radius: shape.radius ?? 0 };
-    case 'gear': return { teeth: shape.teeth, depth: shape.depth, hole: shape.hole };
+    case 'gear': return { teeth: shape.teeth, depth: shape.depth, hole: shape.hole, radius: shape.radius ?? 0 };
     default: return {};
   }
 }
 
 /**
  * A box shape between other corner pixels, its settings (and turn) kept.
+ * A rotation origin set keeps its place in the box, ex: a corner's stays
+ * on that corner as the box is resized (on the nearest half pixel).
  */
 export function withBox<T extends VectorBox>(shape: T, from: VectorPoint, to: VectorPoint): T {
-  return { ...shape, from: [...from], to: [...to], ...(shape.origin ? { origin: [...shape.origin] } : {}) };
+  const resized = { ...shape, from: [...from], to: [...to] } as T;
+  if (!shape.origin) { return resized; }
+  const place = (value: number, oldA: number, oldB: number, newA: number, newB: number) => {
+    const oldMin = Math.min(oldA, oldB);
+    const oldSize = Math.abs(oldB - oldA);
+    const newMin = Math.min(newA, newB);
+    const newSize = Math.abs(newB - newA);
+    return oldSize ? newMin + ((value - oldMin) * newSize) / oldSize : newMin + value - oldMin;
+  };
+  return withOrigin(resized, [
+    place(shape.origin[0], shape.from[0], shape.to[0], from[0], to[0]),
+    place(shape.origin[1], shape.from[1], shape.to[1], from[1], to[1]),
+  ]);
 }
 
 /**
@@ -464,6 +504,8 @@ export function cloneVector(vector: Vector): Vector {
     fill: vector.fill,
     weight: vector.weight ?? 1,
     align: vector.align ?? 'center',
+    ...(vector.join ? { join: vector.join } : {}),
+    ...(vector.cap ? { cap: vector.cap } : {}),
   };
 }
 
@@ -658,13 +700,13 @@ function roundFrom(value: number, center: number) {
  * Corners landing on the same pixel are one anchor. A gear's hole is
  * apart, see gearHole().
  *
- * A polygon's or star's corner radius rounds each corner (a star's inner
- * ones too): a circle's arc of that radius (one cubic curve) touching both
- * sides, see roundCorners().
+ * A polygon's, star's or gear's corner radius rounds each corner (a
+ * star's inner ones and a gear's roots too): a circle's arc of that radius
+ * (one cubic curve) touching both sides, see roundCorners().
  */
 export function shapeOutline(shape: VectorParametric): VectorPath {
   const sharp = sharpOutline(shape);
-  const radius = shape.type === 'gear' ? 0 : shape.radius ?? 0;
+  const radius = shape.radius ?? 0;
   if (radius <= 0 || sharp.nodes.length < 3) { return sharp; }
   const box = boxOf(shape);
   return roundCorners(sharp, radius, [(box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2]);
@@ -1262,7 +1304,8 @@ function endTangent([p0, c1, c2, p3]: Segment) {
  */
 function strokeOutline(shape: VectorEllipse | VectorPath) {
   const points: VectorPoint[] = [];
-  const corners: { point: VectorPoint; before: VectorPoint; after: VectorPoint }[] = [];
+  // index: where the corner is in points (0 for a closed path's first).
+  const corners: { point: VectorPoint; before: VectorPoint; after: VectorPoint; index: number }[] = [];
   const ends: { point: VectorPoint; out: VectorPoint }[] = [];
   if (shape.type === 'ellipse') {
     const cx = (shape.from[0] + shape.to[0]) / 2;
@@ -1279,7 +1322,9 @@ function strokeOutline(shape: VectorEllipse | VectorPath) {
   const segments = pathSegments(shape);
   if (segments.length === 0) { return { points, corners, ends }; }
   points.push(segments[0][0]);
+  const starts: number[] = [];
   segments.forEach((segment) => {
+    starts.push(points.length - 1);
     if (isStraightSegment(segment)) {
       points.push(segment[3]);
       return;
@@ -1297,7 +1342,7 @@ function strokeOutline(shape: VectorEllipse | VectorPath) {
     const before = endTangent(previous);
     const after = startTangent(segment);
     if (before && after) {
-      corners.push({ point: segment[0], before, after });
+      corners.push({ point: segment[0], before, after, index: starts[index] });
     }
   });
   if (!closed) {
@@ -1318,7 +1363,8 @@ const MITER_LIMIT = 4;
  * pixels whose centers are within half the weight of the true outline
  * (moved by vectorNudge(), a rounded rectangle's see rectanglePath()), or
  * for an inner or outer stroke within the weight less half a pixel and on
- * its side of the one pixel outline, which is kept.
+ * its side of the one pixel outline, which is kept. Corners are joined and
+ * open ends capped as `style` says, see VectorJoin and VectorCap.
  */
 function bandStrokeCells(
   shape: VectorRectangle | VectorEllipse | VectorPath,
@@ -1326,7 +1372,10 @@ function bandStrokeCells(
   align: VectorAlign,
   // Its one pixel outline, when not drawn as a path's, see parametricCells().
   outline: Cell[] = shapeCells(shape),
+  style: { join?: VectorJoin; cap?: VectorCap } = {},
 ): Cell[] {
+  const join = style.join ?? 'miter';
+  const cap = style.cap ?? 'butt';
   const nudge = align === 'center' && weight % 2 === 0 ? 0.5 : 0;
   const reach = align === 'center' ? weight / 2 : weight - 0.5;
   const key = (x: number, y: number) => `${x},${y}`;
@@ -1355,10 +1404,24 @@ function bandStrokeCells(
     lengths.push(lengths[i - 1] + distance(points[i - 1], points[i]));
   }
   const total = lengths[lengths.length - 1];
-  const [start, end] = ends;
-  // Ends are cut square half a pixel past the end anchor.
-  const pastEnd = (x: number, y: number, cap: { point: VectorPoint; out: VectorPoint } | undefined) => !!cap
-    && (x - cap.point[0]) * cap.out[0] + (y - cap.point[1]) * cap.out[1] > 0.5 + EPSILON;
+  // Round caps are the pieces' own round ends.
+  const [start, end] = cap === 'round' ? [] : ends;
+  // Ends are cut square half a pixel past the end anchor (its pixel's
+  // edge), square caps half the stroke's width past it.
+  const capReach = cap === 'square' ? Math.max(0.5, reach) : 0.5;
+  const pastEnd = (x: number, y: number, cut: { point: VectorPoint; out: VectorPoint } | undefined) => !!cut
+    && (x - cut.point[0]) * cut.out[0] + (y - cut.point[1]) * cut.out[1] > capReach + EPSILON;
+  // Turning corners: where each piece meets one, see turnSide().
+  const turns = corners.filter((corner) => turnSide(corner.before, corner.after) !== 0);
+  // Beveled corners: the pieces either side stop square at the corner.
+  const cutBefore = new Set<number>();
+  const cutAfter = new Set<number>();
+  if (join === 'bevel') {
+    turns.forEach(({ index }) => {
+      cutAfter.add(index + 1);
+      cutBefore.add(index === 0 ? points.length - 1 : index);
+    });
+  }
   for (let i = 1; i < points.length; i++) {
     const [ax, ay] = points[i - 1];
     const [bx, by] = points[i];
@@ -1369,6 +1432,8 @@ function bandStrokeCells(
     const nearEnd = !!end && total - lengths[i] < reach + 1;
     const first = !!start && i === 1;
     const last = !!end && i === points.length - 1;
+    const cutFrom = cutAfter.has(i);
+    const cutTo = cutBefore.has(i);
     const left = Math.floor(Math.min(ax, bx) + nudge - reach) - 1;
     const right = Math.ceil(Math.max(ax, bx) + nudge + reach) + 1;
     const top = Math.floor(Math.min(ay, by) + nudge - reach) - 1;
@@ -1378,6 +1443,7 @@ function bandStrokeCells(
         const qx = x - nudge;
         const qy = y - nudge;
         const t = length2 ? ((qx - ax) * dx + (qy - ay) * dy) / length2 : 0;
+        if (length2 && ((cutFrom && t < -EPSILON) || (cutTo && t > 1 + EPSILON))) { continue; }
         let gap: number;
         if (length2 && ((first && t < 0) || (last && t > 1))) {
           // Past an end: how far from the line, the end cut limits it.
@@ -1392,26 +1458,31 @@ function bandStrokeCells(
       }
     }
   }
-  // Mitered corners: the point where the stroke's edges meet, outside the
-  // turn.
-  corners.forEach(({ point, before, after }) => {
-    const cross = before[0] * after[1] - before[1] * after[0];
-    if (Math.abs(cross) < 1e-6) { return; }
-    const side = cross > 0 ? 1 : -1;
+  // Round corners are the pieces' own round ends. Mitered ones reach to
+  // the point where the stroke's edges meet, outside the turn (past the
+  // limit, rounded), beveled ones to the line across their two edges' ends.
+  turns.forEach(({ point, before, after }) => {
+    if (join === 'round') { return; }
+    const side = turnSide(before, after);
     const n1: VectorPoint = [side * before[1], -side * before[0]];
     const n2: VectorPoint = [side * after[1], -side * after[0]];
-    const miter = unit(n1[0] + n2[0], n1[1] + n2[1]);
-    if (!miter) { return; }
-    const cosine = miter[0] * n1[0] + miter[1] * n1[1];
-    if (cosine < 1 / MITER_LIMIT) { return; }
-    const tip = reach / cosine;
     const [px, py] = point;
-    const kite: VectorPoint[] = [
-      [px, py],
-      [px + n1[0] * reach, py + n1[1] * reach],
-      [px + miter[0] * tip, py + miter[1] * tip],
-      [px + n2[0] * reach, py + n2[1] * reach],
-    ];
+    let kite: VectorPoint[];
+    if (join === 'bevel') {
+      kite = [[px, py], [px + n1[0] * reach, py + n1[1] * reach], [px + n2[0] * reach, py + n2[1] * reach]];
+    } else {
+      const miter = unit(n1[0] + n2[0], n1[1] + n2[1]);
+      if (!miter) { return; }
+      const cosine = miter[0] * n1[0] + miter[1] * n1[1];
+      if (cosine < 1 / MITER_LIMIT) { return; }
+      const tip = reach / cosine;
+      kite = [
+        [px, py],
+        [px + n1[0] * reach, py + n1[1] * reach],
+        [px + miter[0] * tip, py + miter[1] * tip],
+        [px + n2[0] * reach, py + n2[1] * reach],
+      ];
+    }
     const inKite = (qx: number, qy: number) => {
       let sign = 0;
       for (let i = 0; i < kite.length; i++) {
@@ -1437,20 +1508,32 @@ function bandStrokeCells(
 }
 
 /**
- * Pixels the vector's stroke covers, its weight and align included.
+ * Which way a corner turns, 1 or -1, 0 when it goes straight on.
+ */
+function turnSide(before: VectorPoint, after: VectorPoint) {
+  const cross = before[0] * after[1] - before[1] * after[0];
+  return Math.abs(cross) < 1e-6 ? 0 : cross > 0 ? 1 : -1;
+}
+
+/**
+ * Pixels the vector's stroke covers, its weight, align, join and cap
+ * included.
  */
 export function vectorStrokeCells(vector: Vector): Cell[] {
   const { shape } = vector;
   const weight = vector.weight ?? 1;
   if (weight <= 1) { return shapeCells(shape); }
   const align = vectorAlign(vector);
-  if (isSquareRectangle(shape)) { return rectangleStrokeCells(shape, weight, align); }
-  if (isParametricShape(shape)) {
-    const outline = bandStrokeCells(shapeOutline(shape), weight, align, parametricCells(shape));
-    const hole = gearHole(shape);
-    return hole ? mergeCells(outline, bandStrokeCells(hole, weight, holeAlign(align))) : outline;
+  const style = { join: vector.join, cap: vector.cap };
+  if (isSquareRectangle(shape) && (style.join ?? 'miter') === 'miter') {
+    return rectangleStrokeCells(shape, weight, align);
   }
-  return bandStrokeCells(shape, weight, align);
+  if (isParametricShape(shape)) {
+    const outline = bandStrokeCells(shapeOutline(shape), weight, align, parametricCells(shape), style);
+    const hole = gearHole(shape);
+    return hole ? mergeCells(outline, bandStrokeCells(hole, weight, holeAlign(align), undefined, style)) : outline;
+  }
+  return bandStrokeCells(shape, weight, align, undefined, style);
 }
 
 // A hole's inside is outside its shape: its stroke lies the other way.
@@ -1466,13 +1549,14 @@ function holeAlign(align: VectorAlign): VectorAlign {
 export function vectorFillCells(vector: Vector): Cell[] {
   const { shape } = vector;
   if (!isClosedShape(shape)) { return []; }
-  if (vector.stroke && vectorNudge(vector) && !isSquareRectangle(shape)) {
+  if (vector.stroke && vectorNudge(vector) && !(isSquareRectangle(shape) && (vector.join ?? 'miter') === 'miter')) {
     const hole = gearHole(shape);
     if (hole && isParametricShape(shape)) {
       const weight = vector.weight ?? 1;
+      const style = { join: vector.join, cap: vector.cap };
       return withoutCells(
-        enclosedCells(bandStrokeCells(shapeOutline(shape), weight, 'center', parametricCells(shape))),
-        insideCells(bandStrokeCells(hole, weight, 'center')),
+        enclosedCells(bandStrokeCells(shapeOutline(shape), weight, 'center', parametricCells(shape), style)),
+        insideCells(bandStrokeCells(hole, weight, 'center', undefined, style)),
       );
     }
     return enclosedCells(vectorStrokeCells(vector));

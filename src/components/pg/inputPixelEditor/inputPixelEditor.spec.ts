@@ -168,6 +168,32 @@ describe('pg-input-pixel-editor vector anchors', () => {
     expect(shape().origin).toBeUndefined();
   });
 
+  it('goes back to the cursor with the end picked on Escape or Enter before adding an anchor', () => {
+    const modes: string[] = [];
+    const changes: number[] = [];
+    component.addEventListener('inputmodechange', (e: any) => modes.push(e.detail.mode));
+    component.addEventListener('vectorchange', (e: any) => changes.push(e.detail.index));
+    press(3);
+    expect(modes).toEqual(['vectorPen']);
+    key('Escape');
+    expect(modes).toEqual(['vectorPen', 'cursor']);
+    expect(component.getVectorNodes()).toEqual([3]);
+    expect(component.getVectorEditing()).toBe(layer);
+    expect(changes).toEqual([]);
+    // The first end too, with Enter: its own index.
+    press(0);
+    key('Enter');
+    expect(modes).toEqual(['vectorPen', 'cursor', 'vectorPen', 'cursor']);
+    expect(component.getVectorNodes()).toEqual([0]);
+    expect(points()).toEqual([[1, 1], [5, 1], [5, 5], [1, 5]]);
+    // An anchor added: finished as a path, the pen kept.
+    press(3);
+    marquee([1, 8], [1, 8]);
+    key('Enter');
+    expect(modes).toEqual(['vectorPen', 'cursor', 'vectorPen', 'cursor', 'vectorPen']);
+    expect(points()).toEqual([[1, 1], [5, 1], [5, 5], [1, 5], [1, 8]]);
+  });
+
   it('draws on from the first anchor too, the path then running from its other end', () => {
     press(0);
     marquee([1, 0], [1, 0]);
