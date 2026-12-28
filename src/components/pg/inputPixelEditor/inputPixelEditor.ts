@@ -1481,8 +1481,11 @@ export default class PgInputPixelEditor extends HTMLElement {
       if (newX >= this.width) { newX = this.width - 1; }
       if (newY >= this.height) { newY = this.height - 1; }
     }
-    this.#isPressed = true;
+    // Before it counts as pressed, so the outline drawn where the pointer
+    // hovered goes too: once pressed the preview is left alone, and the
+    // outline would stay on the stroke's first pixel.
     this.#clearHover();
+    this.#isPressed = true;
     // Every pixel the stroke changes, see cancelStroke().
     this.#strokeOriginal = new Map();
     this.#strokePath = [];

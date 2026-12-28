@@ -632,6 +632,21 @@ describe('pg-input-pixel-editor past the canvas edge', () => {
     expect(added).toEqual([{ type: 'path', nodes: [{ point: [-3, -2] }, { point: [4, 4] }, { point: [14, 4] }], closed: false }]);
   });
 
+  it('lets go of the hover outline once a stroke starts', () => {
+    component.addLayer({ name: 'Layer 1', type: 'pixel' } as any);
+    component.inputModePixel();
+    component.$canvas.dispatchEvent(new PointerEvent('pointermove', { ...client([3, 3]), buttons: 0, bubbles: true }));
+    // The outline of the cell it would draw on.
+    expect(component.$preview.width).toBeGreaterThan(0);
+    component.$canvas.dispatchEvent(down([3, 3]));
+    // Gone as the stroke starts, not left on its first pixel.
+    expect(component.$preview.width).toBe(0);
+    move([6, 3]);
+    up([6, 3]);
+    expect(component.$preview.width).toBe(0);
+    expect(component.getColorAt(3, 3)).not.toBe(0);
+  });
+
   it('draws shapes started outside', () => {
     const added: any[] = [];
     component.addEventListener('vectoradd', (e: any) => added.push(e.detail.vector.shape));

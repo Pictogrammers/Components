@@ -154,9 +154,9 @@ describe('pg-input-number', () => {
       component.max = 10;
       pointer($prefix, 'pointerdown', { clientX: 100 });
       pointer($prefix, 'pointermove', { clientX: 200 });
-      expect(input.mock.calls.at(-1)[0].detail.value).toBe(10);
+      expect(input.mock.calls.at(-1)![0].detail.value).toBe(10);
       pointer($prefix, 'pointermove', { clientX: 199 });
-      expect(input.mock.calls.at(-1)[0].detail.value).toBe(9);
+      expect(input.mock.calls.at(-1)![0].detail.value).toBe(9);
     });
 
     it('should round decimal steps', () => {
