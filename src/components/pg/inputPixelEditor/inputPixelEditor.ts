@@ -2740,7 +2740,7 @@ export default class PgInputPixelEditor extends HTMLElement {
    */
   setFillBrush(size: number) {
     this.#fillBrush = Math.max(1, Math.min(64, Math.round(size) || 1));
-    this.#hoverCell = null;
+    this.#redrawHover();
   }
 
   getFillBrush() {
@@ -2753,7 +2753,16 @@ export default class PgInputPixelEditor extends HTMLElement {
    */
   setFillBrushShape(shape: BrushShape) {
     this.#fillBrushShape = shape === 'circle' ? 'circle' : 'square';
-    this.#hoverCell = null;
+    this.#redrawHover();
+  }
+
+  // The brush changed: its outline where the pointer is, drawn again, not
+  // left as it was until the pointer moves.
+  #redrawHover() {
+    const cell = this.#hoverCell;
+    if (cell && !this.#isPressed) {
+      this.#drawHover(cell.x, cell.y);
+    }
   }
 
   getFillBrushShape(): BrushShape {
@@ -2810,7 +2819,8 @@ export default class PgInputPixelEditor extends HTMLElement {
     if (index !== -1) {
       this.#layer = [index];
     }
-    this.#hoverCell = null;
+    // Drawn again by the next pointer move, for this layer.
+    this.#clearHover();
     this.#renderFillEdit();
   }
 

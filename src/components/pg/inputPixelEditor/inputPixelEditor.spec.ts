@@ -632,6 +632,37 @@ describe('pg-input-pixel-editor past the canvas edge', () => {
     expect(added).toEqual([{ type: 'path', nodes: [{ point: [-3, -2] }, { point: [4, 4] }, { point: [14, 4] }], closed: false }]);
   });
 
+  it('draws the brush outline again as the brush changes, not when the pointer next moves', () => {
+    // The outline is a Path2D, which jsdom has none of.
+    vi.stubGlobal('Path2D', class { constructor(public d = '') {} });
+    // Counts the preview being drawn on afresh.
+    let clears = 0;
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => {
+      const context = fakeContext();
+      context.clearRect = () => { clears += 1; };
+      return context;
+    });
+    const editor = document.createElement(PG_INPUT_PIXEL_EDITOR) as PgInputPixelEditor;
+    document.body.appendChild(editor);
+    return connected().then(() => {
+      editor.addLayer({ name: 'Layer 1', type: 'pixel' } as any);
+      editor.inputModeGradient();
+      const total = editor.size + editor.gridSize;
+      editor.$canvas.dispatchEvent(new PointerEvent('pointermove', {
+        clientX: 3 * total + 1, clientY: 3 * total + 1, buttons: 0, bubbles: true,
+      }));
+      expect(editor.$preview.width).toBeGreaterThan(0);
+      const drawn = clears;
+      expect(drawn).toBeGreaterThan(0);
+      editor.setFillBrush(5);
+      expect(clears).toBe(drawn + 1);
+      editor.setFillBrushShape('circle');
+      expect(clears).toBe(drawn + 2);
+      vi.unstubAllGlobals();
+      vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(fakeContext);
+    });
+  });
+
   it('lets go of the hover outline once a stroke starts', () => {
     component.addLayer({ name: 'Layer 1', type: 'pixel' } as any);
     component.inputModePixel();
