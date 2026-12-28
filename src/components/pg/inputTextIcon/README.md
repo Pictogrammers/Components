@@ -24,3 +24,10 @@ import { PgInputRange } from '@pictogrammers/components/pgInputText';
 | ---------- | -------- | ----------- |
 | change     |          | `{ detail: { value }` |
 | input      |          | `{ detail: { value }` |
+
+## CSS Variables
+
+| CSS Variables       | Default   | Description |
+| ------------------- | --------- | ----------- |
+| `--pg-input-text-icon-size` | `1.5rem` | Icon width / height. |
+| `--pg-input-text-icon-offset-block` | `calc(0.25rem + 1px)` | Icon distance from the top of the input. |

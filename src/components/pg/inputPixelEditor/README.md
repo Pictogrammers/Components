@@ -128,7 +128,7 @@ See usage for each method below.
 | `setVectorNodes(indexes)` | -  | Pick anchors of the edited path, ex: all of them. |
 | `setVectorRadius(radius)` / `getVectorRadius()` | -  | Corner radius, in whole pixels, of the rectangles, polygons, stars and gears the shape tools draw; `0` (default) for sharp corners. |
 | `setVectorOptions(options)` / `getVectorOptions()` | -  | What the shape tools draw with: `{ radius, sides, points, inner, teeth, depth, hole }`, see [Vector Layers](#vector-layers). Settings left out are kept. |
-| `getLayerVector(index)` | -  | A vector layer's `{ shape, stroke, fill, weight, align, join?, cap?, dash?, fillPattern?, fill2? }`, `null` for other layers. |
+| `getLayerVector(index)` | -  | A vector layer's `{ shape, stroke, fill, weight, align, join?, cap?, dash? }`, `null` for other layers. |
 | `setVectorGuides(guides)` / `getVectorGuides()` | -  | Lines vector drags snap to, `{ x: number[], y: number[] }` in pixels (whole on pixel centers, halves on grid lines), see [Snapping](#snapping). `null` (default) for none. |
 | `setLayerVector(index, vector)` | -  | Change some or all of a vector layer's settings and redraw its pixels. Points are snapped. |
 | `finishVectorPath()` | -  | Finish the path the pen is drawing, as Enter does. |
@@ -419,11 +419,6 @@ left out, over and over; a wider stroke's pixels go with the outline
 pixel nearest along it, so each dash is cut square across. The fill shows
 in the gaps. `[1, 1]` is dotted. Left out (or `off` 0): solid. See
 `dashCells()`.
-
-`fillPattern` (`'checker'`, `'dots'`, `'grid'`, `'rows'`, `'columns'`
-or `'diagonal'`) fills with `fill` where `fillPatternAt(pattern, x, y)`
-is true and `fill2` elsewhere (0 leaves those pixels empty), lined up on
-the frame. `fill2` is kept only with a pattern.
 
 Shapes are `{ type: 'rectangle' | 'ellipse', from, to }` (corner pixels,
 included) or `{ type: 'path', nodes, closed }`; a line is a path of two.

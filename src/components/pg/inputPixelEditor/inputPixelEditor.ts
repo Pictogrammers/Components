@@ -133,7 +133,7 @@ export type { BrushShape, Gradient, GradientDither, GradientPoint, GradientShape
 
 export type { Pattern, PatternPoint } from './utils/pattern';
 
-export type { Vector, VectorAlign, VectorCap, VectorFillPattern, VectorJoin, VectorNode, VectorPoint, VectorShape } from './utils/vector';
+export type { Vector, VectorAlign, VectorCap, VectorJoin, VectorNode, VectorPoint, VectorShape } from './utils/vector';
 
 export type { Reference, ReferenceBox, ReferenceSlices } from './utils/reference';
 

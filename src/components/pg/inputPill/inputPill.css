@@ -3,7 +3,7 @@
   align-items: center;
   gap: 0.25rem;
   font-family: var(--pg-font-family, system-ui);
-  font-size: 0.875rem;
+  font-size: var(--pg-input-pill-font-size, 0.875rem);
   background-color: var(--pg-input-pill-background-color, #EDEAF1);
   color: var(--pg-input-pill-color, #453C4F);
   border-radius: var(--pg-input-pill-border-radius, 1rem);

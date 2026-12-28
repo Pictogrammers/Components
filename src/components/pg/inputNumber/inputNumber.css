@@ -3,35 +3,30 @@
   font-family: var(--pg-font-family, system-ui);
 }
 
+/* Component variables win, then the shared --pg-input-* ones (set by
+   containers such as pg-properties), then the defaults. */
 [part=input] {
+  --_padding-inline-start: var(--pg-input-number-padding-inline-start, var(--pg-input-number-padding-inline, var(--pg-input-padding-inline, 0.5rem)));
+  --_padding-inline-end: var(--pg-input-number-padding-inline-end, var(--pg-input-number-padding-inline, var(--pg-input-padding-inline, 0.5rem)));
   border: 1px solid var(--pg-input-number-border-color, #453C4F);
-  border-radius: 0.125rem;
-  padding-inline-start: var(--pg-input-number-padding-inline-start, var(--pg-input-number-padding-inline, 0.5rem));
-  padding-inline-end: var(--pg-input-number-padding-inline-end, var(--pg-input-number-padding-inline, 0.5rem));
-  padding-block-start: var(--pg-input-number-padding-block-start, var(--pg-input-number-padding-block, 0.25rem));
-  padding-block-end: var(--pg-input-number-padding-block-start, var(--pg-input-number-padding-block, 0.25rem));
+  border-radius: var(--pg-input-number-border-radius, var(--pg-input-border-radius, 0.125rem));
+  padding-inline-start: var(--_padding-inline-start);
+  padding-inline-end: var(--_padding-inline-end);
+  padding-block-start: var(--pg-input-number-padding-block-start, var(--pg-input-number-padding-block, var(--pg-input-padding-block, 0.25rem)));
+  padding-block-end: var(--pg-input-number-padding-block-end, var(--pg-input-number-padding-block, var(--pg-input-padding-block, 0.25rem)));
   font-family: var(--pg-input-number-font-family, var(--pg-font-family));
-  font-size: 1rem;
+  font-size: var(--pg-input-number-font-size, var(--pg-input-font-size, 1rem));
+  line-height: var(--pg-input-number-line-height, var(--pg-input-line-height, normal));
   outline: none;
   field-sizing: content;
   min-width: max(
     1rem,
     var(
       --pg-input-number-min-width,
-      calc(
-        100%
-        - var(--pg-input-number-padding-inline-start, var(--pg-input-number-padding-inline, 0.5rem))
-        - var(--pg-input-number-padding-inline-end, var(--pg-input-number-padding-inline, 0.5rem))
-        - 2px
-      )
+      calc(100% - var(--_padding-inline-start) - var(--_padding-inline-end) - 2px)
     )
   );
-  max-width: calc(
-    var(--pg-input-number-max-width, 100%)
-    - var(--pg-input-number-padding-inline-start, var(--pg-input-number-padding-inline, 0.5rem))
-    - var(--pg-input-number-padding-inline-end, var(--pg-input-number-padding-inline, 0.5rem))
-    - 2px
-  );
+  max-width: calc(var(--pg-input-number-max-width, 100%) - var(--_padding-inline-start) - var(--_padding-inline-end) - 2px);
   background-color: transparent;
   appearance: textfield;
 }
@@ -58,6 +53,69 @@
   display: grid;
   grid-template-columns: 1fr auto;
   gap: var(--pg-input-number-gap, 0);
+}
+
+/* Placed, not flowed: the prefix shares the input's cell */
+[part=input] {
+  grid-row: 1;
+  grid-column: 1;
+}
+
+[part=buttons] {
+  grid-row: 1;
+  grid-column: 2;
+}
+
+/*
+  Prefix (ex: "W" or an angle icon) drawn inside the input's border, over
+  its start padding. The input's text starts after it. It is a <label> for
+  the input, so a click focuses the input and its text names the input
+  unless `label` is set.
+*/
+[part=prefix] {
+  grid-row: 1;
+  grid-column: 1;
+  z-index: 2;
+  justify-self: start;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.125rem;
+  width: var(--pg-input-number-prefix-width, 1.5rem);
+  color: var(--pg-input-number-prefix-color, #453C4F);
+  opacity: var(--pg-input-number-prefix-opacity, 0.7);
+  font-size: var(--pg-input-number-prefix-font-size, 0.75rem);
+  font-weight: var(--pg-input-number-prefix-font-weight, 600);
+  user-select: none;
+  /* Drag sideways to scrub the value; touch drags too */
+  touch-action: none;
+  cursor: var(--pg-input-number-prefix-cursor, ew-resize);
+}
+
+/* Read-only values can't be scrubbed */
+[part=layout]:has([part=input]:read-only) [part=prefix] {
+  cursor: var(--pg-cursor-default, default);
+}
+
+/* The scrub cursor stays while the pointer is over the input */
+.scrubbing [part=input] {
+  cursor: var(--pg-input-number-prefix-cursor, ew-resize);
+}
+
+[part=prefix][hidden],
+[part=prefixIcon][hidden],
+[part=prefixText][hidden] {
+  display: none;
+}
+
+[part=prefixIcon] {
+  --pg-icon-width: var(--pg-input-number-prefix-icon-size, 1rem);
+  --pg-icon-height: var(--pg-input-number-prefix-icon-size, 1rem);
+  --pg-icon-color: var(--pg-input-number-prefix-color, #453C4F);
+}
+
+.prefix [part=input] {
+  --_padding-inline-start: var(--pg-input-number-prefix-width, 1.5rem);
 }
 
 /* The button column joins the input's right edge */
@@ -115,7 +173,7 @@
   --pg-button-border-radius: var(
     --pg-input-number-plus-border-radius,
     var(--pg-input-number-plus-border-top-left-radius, 0)
-    var(--pg-input-number-plus-border-top-right-radius, 0.125rem)
+    var(--pg-input-number-plus-border-top-right-radius, var(--pg-input-border-radius, 0.125rem))
     var(--pg-input-number-plus-border-bottom-right-radius, 0)
     var(--pg-input-number-plus-border-bottom-left-radius, 0)
   );
@@ -128,7 +186,7 @@
     --pg-input-number-minus-border-radius,
     var(--pg-input-number-minus-border-top-left-radius, 0)
     var(--pg-input-number-minus-border-top-right-radius, 0)
-    var(--pg-input-number-minus-border-bottom-right-radius, 0.125rem)
+    var(--pg-input-number-minus-border-bottom-right-radius, var(--pg-input-border-radius, 0.125rem))
     var(--pg-input-number-minus-border-bottom-left-radius, 0)
   );
   --pg-button-padding-inline: var(--pg-input-number-minus-padding-inline, 0);

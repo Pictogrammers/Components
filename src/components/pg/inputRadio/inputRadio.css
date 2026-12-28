@@ -1,5 +1,5 @@
 [part=items] {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: var(--pg-input-radio-gap, 0.25rem);
 }

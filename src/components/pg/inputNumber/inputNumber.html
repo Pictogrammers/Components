@@ -1,5 +1,9 @@
 <div part="layout">
-  <input part="input" type="number" />
+  <label part="prefix" for="input" hidden>
+    <pg-icon part="prefixIcon" hidden></pg-icon>
+    <span part="prefixText" hidden></span>
+  </label>
+  <input part="input" id="input" type="number" />
   <div part="buttons">
     <pg-button-increment part="buttonPlus">
       <pg-icon path="M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z"></pg-icon>

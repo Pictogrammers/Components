@@ -59,3 +59,14 @@ The field is a group named by `label`. The R, G and B inputs are named "Red", "G
 | `--pg-input-color-padding-block` | `0.25rem` | Padding above and below the numbers |
 | `--pg-input-color-invalid-color` | `#B3261E` | Text of an invalid hex code |
 | `--pg-input-color-format-hover-background` / `-color` | `#453C4F` / `#FFFFFF` | Toggle on hover |
+| `--pg-input-color-font-size` | `1rem` | Font size of the numbers; falls back to `--pg-input-font-size`. |
+| `--pg-input-color-line-height` | `normal` | Line height; falls back to `--pg-input-line-height`. |
+| `--pg-input-color-swatch-min-height` | `1.25rem` | Smallest height of the swatch |
+| `--pg-input-color-swatch-padding` | `0.25rem` | Space around the swatch |
+| `--pg-input-color-letter-padding-inline-start` | `0.375rem` | Space before the R, G and B letters |
+| `--pg-input-color-channel-min-width` | `2.25rem` | Smallest width of each R, G and B number |
+| `--pg-input-color-channel-padding-inline` | `0.25rem` | Padding of each R, G and B number |
+| `--pg-input-color-format-min-width` | `2.75rem` | Smallest width of the format toggle |
+| `--pg-input-color-format-padding-inline` | `0.5rem` | Padding of the format toggle |
+
+`--pg-input-color-padding-block` falls back to the shared `--pg-input-padding-block`.

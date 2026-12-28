@@ -1,0 +1,51 @@
+:host {
+  display: block;
+}
+
+/* Label column, then the fields. The label width comes from pg-properties
+   so every row in the panel lines up. */
+[part=property] {
+  display: grid;
+  grid-template-columns: var(--pg-properties-label-width, 4.5rem) minmax(0, 1fr);
+  column-gap: var(--pg-property-label-gap, 0.5rem);
+  align-items: start;
+}
+
+/* As tall as one field, so it lines up with the first row of fields */
+[part=label] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: var(--pg-properties-row-height, 1.5rem);
+  color: var(--pg-property-label-color, rgba(69, 60, 79, 0.8));
+  user-select: none;
+}
+
+[part=label][hidden] {
+  display: none;
+}
+
+/* No label: the fields take the whole row */
+.no-label [part=fields] {
+  grid-column: 1 / -1;
+}
+
+/* One column per field (or `columns`), sharing the room equally. Fields
+   past the column count wrap to the next line. */
+[part=fields] {
+  display: grid;
+  grid-template-columns: var(
+    --pg-property-grid-template-columns,
+    repeat(var(--pg-property-columns, 1), minmax(0, 1fr))
+  );
+  column-gap: var(--pg-property-column-gap, 0.5rem);
+  row-gap: var(--pg-property-row-gap, 0.25rem);
+  align-items: center;
+  min-width: 0;
+  min-height: var(--pg-properties-row-height, 1.5rem);
+}
+
+::slotted(*) {
+  min-width: 0;
+}

@@ -20,6 +20,7 @@ export default class PgButton extends HTMLElement {
   @Prop(normalizeBoolean) start: boolean = false;
   @Prop(normalizeBoolean) center: boolean = false;
   @Prop(normalizeBoolean) end: boolean = false;
+  @Prop(normalizeString) label: string = '';
 
   @Part() $button: HTMLButtonElement;
 
@@ -52,6 +53,15 @@ export default class PgButton extends HTMLElement {
     }
     if (changes.block) {
       this.$button.classList.toggle('block', this.block);
+    }
+    if (changes.label) {
+      // Names icon only buttons; an aria-label on the host would not reach
+      // the inner <button>.
+      if (this.label) {
+        this.$button.setAttribute('aria-label', this.label);
+      } else {
+        this.$button.removeAttribute('aria-label');
+      }
     }
   }
 

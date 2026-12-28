@@ -1,0 +1,16 @@
+<div part="group" role="group" aria-labelledby="label">
+  <div part="header">
+    <span part="label" id="label"></span>
+    <div part="actions">
+      <slot name="actions"></slot>
+    </div>
+    <button part="toggle" type="button" aria-expanded="true" aria-controls="content" aria-labelledby="label" hidden>
+      <svg part="chevron" viewBox="0 0 24 24" aria-hidden="true">
+        <path fill="currentColor" d="M7.41,8.58L12,13.17L16.59,8.58L18,10L12,16L6,10L7.41,8.58Z" />
+      </svg>
+    </button>
+  </div>
+  <div part="content" id="content">
+    <slot></slot>
+  </div>
+</div>

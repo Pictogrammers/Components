@@ -10,10 +10,10 @@
   grid-template-rows: auto;
   grid-template-columns: 100% 1.25rem;
   border: 1px solid var(--pg-input-select-border-color, #453C4F);
-  border-radius: 0.25rem;
+  border-radius: var(--pg-input-select-border-radius, var(--pg-input-border-radius, 0.25rem));
   padding: 0;
   width: 100%;
-  font-size: 1rem;
+  font-size: var(--pg-input-select-font-size, var(--pg-input-font-size, 1rem));
   outline: 0;
 }
 
@@ -21,11 +21,17 @@
   box-shadow: 0 0 0 3px rgba(79, 143, 249, 0.5);
 }
 
+/* Component variables win, then the shared --pg-input-* ones (set by
+   containers such as pg-properties), then the defaults. */
 [part=label] {
   grid-row: 1;
   grid-column: 1;
-  padding: var(--pg-input-select-padding, 0.25rem 0.75rem);
-  font-size: var(--pg-input-select-font-size, 1rem);
+  padding: var(
+    --pg-input-select-padding,
+    var(--pg-input-padding-block, 0.25rem) var(--pg-input-padding-inline, 0.75rem)
+  );
+  font-size: var(--pg-input-select-font-size, var(--pg-input-font-size, 1rem));
+  line-height: var(--pg-input-select-line-height, var(--pg-input-line-height, normal));
 }
 
 [part=button].readonly {
@@ -40,8 +46,8 @@
   grid-row: 1;
   grid-column: 2;
   pointer-events: none;
-  width: 1.5rem;
-  height: 1.5rem;
+  width: var(--pg-input-select-chevron-size, 1.5rem);
+  height: var(--pg-input-select-chevron-size, 1.5rem);
   align-self: center;
-  transform: translate(-1.5rem, 0);
+  transform: translate(calc(-1 * var(--pg-input-select-chevron-size, 1.5rem)), 0);
 }

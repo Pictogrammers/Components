@@ -1,0 +1,69 @@
+/*
+  Compact sizing for everything inside. Custom properties inherit through
+  shadow roots, so every nested pg-input-* (and pg-button) picks these up.
+  Fields are 1.5rem tall: 0.875rem line + 2 * 0.25rem padding + 2px border.
+  Set any of them on pg-properties, or on a deeper element, to override.
+*/
+:host {
+  display: block;
+  font-family: var(--pg-font-family, system-ui);
+  font-size: var(--pg-properties-font-size, 0.75rem);
+  color: var(--pg-properties-color, #453C4F);
+  background-color: var(--pg-properties-background-color, #FFFFFF);
+
+  /* Shared by the text like inputs (text, number, select, combobox, color) */
+  --pg-input-font-size: var(--pg-properties-font-size, 0.75rem);
+  --pg-input-line-height: 0.875rem;
+  --pg-input-padding-block: 0.25rem;
+  --pg-input-padding-inline: 0.375rem;
+  --pg-input-border-radius: 0.125rem;
+
+  /* pg-button, pg-button-group and pg-input-file-local */
+  --pg-button-font-size: var(--pg-properties-font-size, 0.75rem);
+  --pg-button-line-height: 1rem;
+  --pg-button-padding-block: 0.1875rem;
+  --pg-button-padding-inline: 0.375rem;
+  --pg-button-padding: 0.1875rem 0.375rem;
+  --pg-button-gap: 0.25rem;
+  --pg-icon-width: 1rem;
+  --pg-icon-height: 1rem;
+  --pg-input-file-local-icon-size: 1rem;
+
+  /* Per component */
+  --pg-input-number-buttons-width: 1rem;
+  --pg-input-number-icon-size: 0.75rem;
+  --pg-input-number-prefix-width: 1.25rem;
+  --pg-input-number-prefix-font-size: 0.6875rem;
+  --pg-input-number-prefix-icon-size: 0.875rem;
+  --pg-input-select-chevron-size: 1rem;
+  --pg-input-combobox-chevron-size: 1rem;
+  --pg-input-text-icon-size: 1rem;
+  --pg-input-text-icon-offset-block: 0.25rem;
+  --pg-input-color-swatch-width: 1rem;
+  --pg-input-color-swatch-min-height: 1rem;
+  --pg-input-color-swatch-padding: 0.1875rem;
+  --pg-input-color-letter-padding-inline-start: 0.25rem;
+  --pg-input-color-channel-min-width: 1.5rem;
+  --pg-input-color-channel-padding-inline: 0.125rem;
+  --pg-input-color-format-min-width: 2.25rem;
+  --pg-input-color-format-padding-inline: 0.25rem;
+  --pg-input-toggle-width: 1.75rem;
+  --pg-input-toggle-height: 1rem;
+  --pg-input-toggle-gap: 0.375rem;
+  --pg-input-toggle-font-size: var(--pg-properties-font-size, 0.75rem);
+  --pg-icon-check-size: 1.25rem;
+  --pg-input-radio-item-size: 1.25rem;
+  --pg-input-radio-gap: 0.125rem;
+  --pg-input-rating-size: 1rem;
+  --pg-input-pills-min-height: 1.125rem;
+  --pg-input-pills-padding-block: 0.125rem;
+  --pg-input-pills-padding-inline: 0.25rem;
+  --pg-input-pill-font-size: var(--pg-properties-font-size, 0.75rem);
+  --pg-input-pill-padding-block: 0;
+  --pg-input-pill-remove-icon-size: 0.75rem;
+}
+
+[part=properties] {
+  display: flex;
+  flex-direction: column;
+}

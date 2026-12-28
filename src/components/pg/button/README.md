@@ -22,6 +22,7 @@ import PgButton from '@pictogrammers/components/pg/button';
 | start      |          | Internal Only |
 | end        |          | Internal Only |
 | center     |          | Internal Only |
+| label      | &#x2705; | Accessible name (`aria-label`) of the inner button. Use it for icon only buttons. |
 
 | Events     | Tested   | Description |
 | ---------- | -------- | ----------- |

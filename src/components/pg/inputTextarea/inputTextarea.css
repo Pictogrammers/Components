@@ -3,29 +3,27 @@
   font-family: var(--pg-font-family, system-ui);
 }
 
+/* Component variables win, then the shared --pg-input-* ones (set by
+   containers such as pg-properties), then the defaults. */
 [part=input] {
+  --_padding-inline-start: var(--pg-input-text-padding-inline-start, var(--pg-input-text-padding-inline, var(--pg-input-padding-inline, 0.5rem)));
+  --_padding-inline-end: var(--pg-input-text-padding-inline-end, var(--pg-input-text-padding-inline, var(--pg-input-padding-inline, 0.5rem)));
+  /* Block, so no inline descender gap is left below it */
+  display: block;
   border: 1px solid var(--pg-input-text-border-color, #453C4F);
-  border-radius: 0.125rem;
-  padding-inline-start: var(--pg-input-text-padding-inline-start, var(--pg-input-text-padding-inline, 0.5rem));
-  padding-inline-end: var(--pg-input-text-padding-inline-end, var(--pg-input-text-padding-inline, 0.5rem));
-  padding-block-start: var(--pg-input-text-padding-block-start, var(--pg-input-text-padding-block, 0.25rem));
-  padding-block-end: var(--pg-input-text-padding-block-start, var(--pg-input-text-padding-block, 0.25rem));
+  border-radius: var(--pg-input-textarea-border-radius, var(--pg-input-border-radius, 0.125rem));
+  padding-inline-start: var(--_padding-inline-start);
+  padding-inline-end: var(--_padding-inline-end);
+  padding-block-start: var(--pg-input-text-padding-block-start, var(--pg-input-text-padding-block, var(--pg-input-padding-block, 0.25rem)));
+  padding-block-end: var(--pg-input-text-padding-block-end, var(--pg-input-text-padding-block, var(--pg-input-padding-block, 0.25rem)));
   font-family: var(--pg-input-text-font-family, var(--pg-font-family));
-  font-size: 1rem;
+  font-size: var(--pg-input-text-font-size, var(--pg-input-font-size, 1rem));
+  line-height: var(--pg-input-text-line-height, var(--pg-input-line-height, normal));
   outline: none;
   field-sizing: content;
-  min-width: calc(
-    100%
-    - var(--pg-input-text-padding-inline-start, var(--pg-input-text-padding-inline, 0.5rem))
-    - var(--pg-input-text-padding-inline-end, var(--pg-input-text-padding-inline, 0.5rem))
-    - 2px
-  );
-  max-width: calc(
-    var(--pg-input-text-max-width, 100%)
-    - var(--pg-input-text-padding-inline-start, var(--pg-input-text-padding-inline, 0.5rem))
-    - var(--pg-input-text-padding-inline-end, var(--pg-input-text-padding-inline, 0.5rem))
-    - 2px
-  );
+  min-width: calc(100% - var(--_padding-inline-start) - var(--_padding-inline-end) - 2px);
+  max-width: calc(var(--pg-input-text-max-width, 100%) - var(--_padding-inline-start) - var(--_padding-inline-end) - 2px);
+  min-height: var(--pg-input-textarea-min-height, auto);
   background-color: transparent;
 }
 

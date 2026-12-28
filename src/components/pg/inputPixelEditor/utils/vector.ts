@@ -225,35 +225,7 @@ export type Vector = {
   // Dashes along the stroke: [on, off] in stroke widths, whole numbers
   // from 1, ex: [1, 1] dotted. Left out: solid. See dashCells().
   dash?: [number, number];
-  // The fill in a pattern of `fill` and `fill2` (0 leaves those pixels
-  // empty) on the frame's pixels, so shapes side by side line up. Left
-  // out: solid. See fillPatternAt().
-  fillPattern?: VectorFillPattern;
-  fill2?: number;
 };
-
-export type VectorFillPattern = 'checker' | 'dots' | 'grid' | 'rows' | 'columns' | 'diagonal';
-
-export const VECTOR_FILL_PATTERNS: VectorFillPattern[] = ['checker', 'dots', 'grid', 'rows', 'columns', 'diagonal'];
-
-/**
- * Whether a patterned fill shows its first color (`fill`) at x, y, else
- * its second (`fill2`): checker every other pixel; dots one in four;
- * grid three in four (lines every other row and column); rows and columns
- * every other line; diagonal lines one in four, down to the left.
- */
-export function fillPatternAt(pattern: VectorFillPattern | undefined, x: number, y: number) {
-  const even = (value: number) => ((value % 2) + 2) % 2 === 0;
-  switch (pattern) {
-    case 'checker': return even(x + y);
-    case 'dots': return even(x) && even(y);
-    case 'grid': return even(x) || even(y);
-    case 'rows': return even(y);
-    case 'columns': return even(x);
-    case 'diagonal': return (((x + y) % 4) + 4) % 4 === 0;
-    default: return true;
-  }
-}
 
 // Pixel range (included) of a shape.
 export type VectorBounds = { minX: number; minY: number; maxX: number; maxY: number };
@@ -375,8 +347,6 @@ export function normalizeVector(value: Partial<Vector> | null | undefined): Vect
     ...(VECTOR_JOINS.includes(value?.join as VectorJoin) && value!.join !== 'miter' ? { join: value!.join } : {}),
     ...(VECTOR_CAPS.includes(value?.cap as VectorCap) && value!.cap !== 'butt' ? { cap: value!.cap } : {}),
     ...(toDash(value?.dash) ? { dash: toDash(value?.dash)! } : {}),
-    ...(VECTOR_FILL_PATTERNS.includes(value?.fillPattern as VectorFillPattern) ? { fillPattern: value!.fillPattern } : {}),
-    ...(VECTOR_FILL_PATTERNS.includes(value?.fillPattern as VectorFillPattern) && toColor(value?.fill2) ? { fill2: toColor(value?.fill2) } : {}),
   };
 }
 
@@ -556,8 +526,6 @@ export function cloneVector(vector: Vector): Vector {
     ...(vector.join ? { join: vector.join } : {}),
     ...(vector.cap ? { cap: vector.cap } : {}),
     ...(vector.dash ? { dash: [vector.dash[0], vector.dash[1]] as [number, number] } : {}),
-    ...(vector.fillPattern ? { fillPattern: vector.fillPattern } : {}),
-    ...(vector.fill2 ? { fill2: vector.fill2 } : {}),
   };
 }
 
@@ -1809,14 +1777,7 @@ export function renderVector(vector: Vector, width: number, height: number): num
       }
     });
   };
-  if (vector.fill && vector.fillPattern) {
-    const second = vector.fill2 ?? 0;
-    vectorFillCells(vector).forEach(({ x, y }) => {
-      if (x >= 0 && y >= 0 && x < width && y < height) {
-        grid[y][x] = fillPatternAt(vector.fillPattern, x, y) ? vector.fill : second;
-      }
-    });
-  } else if (vector.fill) {
+  if (vector.fill) {
     paint(vectorFillCells(vector), vector.fill);
   }
   if (vector.stroke) {

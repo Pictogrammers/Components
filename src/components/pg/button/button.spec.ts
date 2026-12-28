@@ -24,13 +24,23 @@ describe('pg-button', () => {
 
   it('should only expose known props', () => {
     const props = getProps(PG_BUTTON);
-    expect(props.length).toBe(6);
+    expect(props.length).toBe(7);
     expect(props).toContain('variant');
     expect(props).toContain('active');
     expect(props).toContain('block');
     expect(props).toContain('start');
     expect(props).toContain('center');
     expect(props).toContain('end');
+    expect(props).toContain('label');
+  });
+
+  it('should name the inner button with label', () => {
+    const component = selectComponent<PgButton>(PG_BUTTON);
+    expect(component.$button.hasAttribute('aria-label')).toBe(false);
+    component.label = 'Align left';
+    expect(component.$button.getAttribute('aria-label')).toEqual('Align left');
+    component.label = '';
+    expect(component.$button.hasAttribute('aria-label')).toBe(false);
   });
 
   it('should delegate focus to the inner button', () => {

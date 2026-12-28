@@ -4,14 +4,20 @@
 
 [part="grid"] {
   display: grid;
-  grid-template-columns: auto 1.5rem;
+  grid-template-columns: auto var(--pg-input-text-icon-size, 1.5rem);
 }
 
 [part="icon"] {
   grid-row: 1;
   grid-column: 2;
   pointer-events: none;
-  transform: translate(calc(-0.35rem + 1px), calc(0.25rem + 1px));
+  --pg-icon-width: var(--pg-input-text-icon-size, 1.5rem);
+  --pg-icon-height: var(--pg-input-text-icon-size, 1.5rem);
+  /* Down from the top of the input, so a smaller icon can be centered */
+  transform: translate(
+    calc(-0.35rem + 1px),
+    var(--pg-input-text-icon-offset-block, calc(0.25rem + 1px))
+  );
 }
 
 [part="input"] {

@@ -1,0 +1,19 @@
+.example-properties {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+/* About the width of a design tool's side panel */
+.example-properties pg-properties {
+  width: 18rem;
+  border: 1px solid #D9D6DC;
+  border-radius: 0.25rem;
+}
+
+/* Blank pixels are transparent, so outline the canvas */
+.example-properties pg-input-pixel-editor {
+  justify-self: start;
+  box-shadow: 0 0 0.5rem rgba(0, 0, 0, 0.2);
+}

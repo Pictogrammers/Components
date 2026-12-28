@@ -28,3 +28,11 @@ import PgInputFileLocal from '@pictogrammers/components/pg/inputLocalFile';
 ## CSS Variables
 
 For CSS Variables please look at the `pg-button` as all CSS styles are shared.
+
+| CSS Variables       | Default   | Description |
+| ------------------- | --------- | ----------- |
+| `--pg-button-font-size` | `1rem` | Font size, shared with `pg-button`. |
+| `--pg-button-line-height` | `1.5rem` | Line height, shared with `pg-button`. |
+| `--pg-button-padding` | `0.25rem 0.5rem` | Padding. |
+| `--pg-button-border-radius` | `0.25rem` | Corner radius, shared with `pg-button`. |
+| `--pg-input-file-local-icon-size` | `1.5rem` | Upload icon width / height. |

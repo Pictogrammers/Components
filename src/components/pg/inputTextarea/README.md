@@ -37,3 +37,9 @@ import { PgInputTextarea } from '@pictogrammers/components/pgInputTextarea';
 | `--pg-input-textarea-padding-block` | `0.25rem` | Padding block. |
 | `--pg-input-textarea-padding-block-start` | `0.25rem` | Padding block start. |
 | `--pg-input-textarea-padding-block-end` | `0.25rem` | Padding block end. |
+| `--pg-input-text-font-size` | `1rem` | Font size; falls back to `--pg-input-font-size`. |
+| `--pg-input-text-line-height` | `normal` | Line height; falls back to `--pg-input-line-height`. |
+| `--pg-input-textarea-border-radius` | `0.125rem` | Corner radius; falls back to `--pg-input-border-radius`. |
+| `--pg-input-textarea-min-height` | `auto` | Minimum height. |
+
+Padding falls back to the shared `--pg-input-padding-inline` / `--pg-input-padding-block` (set by `pg-properties`).

@@ -21,7 +21,7 @@ label {
 }
 
 svg {
-  width: 1.5rem;
-  height: 1.5rem;
+  width: var(--pg-input-radio-item-size, 1.5rem);
+  height: var(--pg-input-radio-item-size, 1.5rem);
   margin-left: -0.5rem;
 }

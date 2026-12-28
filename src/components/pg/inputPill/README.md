@@ -25,3 +25,4 @@ The `PgInputPill` is used internally as items are added to the `pg-input-pills`.
 | `--pg-input-pill-remove-hover-background-color` | `#453C4F` | Remove button hover background. |
 | `--pg-input-pill-remove-hover-color` | `#FFF` | Remove button hover color. |
 | `--pg-input-pill-remove-icon-size` | `0.875rem` | Remove icon width / height. |
+| `--pg-input-pill-font-size` | `0.875rem` | Font size. |

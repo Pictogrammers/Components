@@ -43,3 +43,4 @@ $pills.items.push({
 | `--pg-input-pills-padding-block` | `0.25rem` | Padding block. |
 | `--pg-input-pills-padding-block-start` | `0.25rem` | Padding block start. |
 | `--pg-input-pills-padding-block-end` | `0.25rem` | Padding block end. |
+| `--pg-input-pills-min-height` | `1.5rem` | Smallest height inside the border. |

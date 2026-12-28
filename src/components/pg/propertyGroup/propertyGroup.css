@@ -1,0 +1,102 @@
+:host {
+  display: block;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* A divider between sections, none after the last */
+[part=group] {
+  border-bottom: 1px solid var(--pg-property-group-border-color, #D9D6DC);
+}
+
+:host(:last-child) [part=group] {
+  border-bottom-color: transparent;
+}
+
+[part=header] {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: var(--pg-property-group-header-height, 2rem);
+  /* Actions line up with the end of the fields below */
+  padding-inline: var(--pg-properties-padding-inline, 0.75rem);
+}
+
+[part=label] {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--pg-property-group-color, #453C4F);
+  font-weight: var(--pg-property-group-font-weight, 600);
+  user-select: none;
+}
+
+.collapsible [part=label] {
+  cursor: var(--pg-cursor-default, default);
+}
+
+[part=actions] {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+[part=toggle] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: var(--pg-properties-row-height, 1.5rem);
+  height: var(--pg-properties-row-height, 1.5rem);
+  /* The chevron, not its hover box, lines up with the end of the fields */
+  margin: 0 -0.25rem 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0.25rem;
+  outline: none;
+  background: transparent;
+  color: var(--pg-property-group-color, #453C4F);
+  cursor: var(--pg-cursor-default, default);
+}
+
+[part=toggle]:hover {
+  background: var(--pg-property-group-toggle-hover-background-color, rgba(69, 60, 79, 0.06));
+}
+
+[part=toggle]:focus-visible {
+  box-shadow: 0 0 0 3px var(--pg-focus-color, rgb(79, 143, 249, 0.5));
+}
+
+[part=chevron] {
+  width: 1rem;
+  height: 1rem;
+  transition: transform 0.15s ease-in-out;
+}
+
+/* Collapsed: the chevron points to the side */
+.collapsed [part=chevron] {
+  transform: rotate(-90deg);
+}
+
+[part=content] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pg-property-group-gap, 0.5rem);
+  padding-inline: var(--pg-properties-padding-inline, 0.75rem);
+  padding-block-end: var(--pg-property-group-padding-block-end, 0.75rem);
+}
+
+/* Without a header the rows need room above them too */
+[part=header][hidden] + [part=content] {
+  padding-block-start: var(--pg-property-group-padding-block-end, 0.75rem);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [part=chevron] {
+    transition: none;
+  }
+}

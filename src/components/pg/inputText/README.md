@@ -38,3 +38,8 @@ import { PgInputText } from '@pictogrammers/components/pgInputText';
 | `--pg-input-text-padding-block` | `0.25rem` | Padding block. |
 | `--pg-input-text-padding-block-start` | `0.25rem` | Padding block start. |
 | `--pg-input-text-padding-block-end` | `0.25rem` | Padding block end. |
+| `--pg-input-text-font-size` | `1rem` | Font size; falls back to `--pg-input-font-size`. |
+| `--pg-input-text-line-height` | `normal` | Line height; falls back to `--pg-input-line-height`. |
+| `--pg-input-border-radius` | `0.125rem` | Corner radius. |
+
+Padding falls back to the shared `--pg-input-padding-inline` / `--pg-input-padding-block` (set by `pg-properties`).

@@ -14,6 +14,6 @@
   padding-inline-end: var(--pg-input-pills-padding-inline-end, var(--pg-input-pills-padding-inline, 0.5rem));
   padding-block-start: var(--pg-input-pills-padding-block-start, var(--pg-input-pills-padding-block, 0.25rem));
   padding-block-end: var(--pg-input-pills-padding-block-end, var(--pg-input-pills-padding-block, 0.25rem));
-  min-height: 1.5rem;
+  min-height: var(--pg-input-pills-min-height, 1.5rem);
   background-color: #FFF;
 }

@@ -1,0 +1,118 @@
+<div class="example example-properties">
+  <pg-properties part="properties">
+    <pg-property-group label="Frame">
+      <pg-property label="Name">
+        <pg-input-text part="name" value="Header" label="Name"></pg-input-text>
+      </pg-property>
+      <pg-property label="Type">
+        <pg-input-select part="type"></pg-input-select>
+      </pg-property>
+    </pg-property-group>
+    <pg-property-group label="Position">
+      <pg-property label="Align" columns="1">
+        <pg-button-group part="alignHorizontal">
+          <pg-button label="Align left" data-value="left" active>
+            <pg-icon path="M4,2H2V22H4V2M6,7H22V10H6V7M6,14H16V17H6V14Z"></pg-icon>
+          </pg-button>
+          <pg-button label="Align center" data-value="center">
+            <pg-icon path="M11,2H13V7H19V10H13V14H17V17H13V22H11V17H7V14H11V10H5V7H11V2Z"></pg-icon>
+          </pg-button>
+          <pg-button label="Align right" data-value="right">
+            <pg-icon path="M20,2H22V22H20V2M2,7H18V10H2V7M8,14H18V17H8V14Z"></pg-icon>
+          </pg-button>
+        </pg-button-group>
+        <pg-button-group part="alignVertical">
+          <pg-button label="Align top" data-value="top" active>
+            <pg-icon path="M2,2H22V4H2V2M7,6H10V22H7V6M14,6H17V16H14V6Z"></pg-icon>
+          </pg-button>
+          <pg-button label="Align middle" data-value="middle">
+            <pg-icon path="M2,11H7V5H10V11H14V7H17V11H22V13H17V17H14V13H10V19H7V13H2V11Z"></pg-icon>
+          </pg-button>
+          <pg-button label="Align bottom" data-value="bottom">
+            <pg-icon path="M2,20H22V22H2V20M7,2H10V18H7V2M14,8H17V18H14V8Z"></pg-icon>
+          </pg-button>
+        </pg-button-group>
+      </pg-property>
+      <pg-property label="Position">
+        <pg-input-number part="x" prefix-text="X" value="120"></pg-input-number>
+        <pg-input-number part="y" prefix-text="Y" value="48"></pg-input-number>
+      </pg-property>
+      <pg-property label="Rotation">
+        <pg-input-number part="rotation" label="Rotation" value="0" min="-360" max="360" prefix-path="M3.25,17.84L15.25,4.34L16.75,5.66L5.35,18.5H20V20.5H3.25V17.84M12,18.5A8,8 0 0,0 9.31,12.52L10.31,11.4A9.5,9.5 0 0,1 13.5,18.5H12Z"></pg-input-number>
+      </pg-property>
+    </pg-property-group>
+    <pg-property-group label="Layout">
+      <pg-property label="Size">
+        <pg-input-number part="width" prefix-text="W" label="Width" value="320" min="0"></pg-input-number>
+        <pg-input-number part="height" prefix-text="H" label="Height" value="64" min="0"></pg-input-number>
+      </pg-property>
+      <pg-property label="Clip">
+        <pg-input-toggle part="clip" value="true">Clip content</pg-input-toggle>
+      </pg-property>
+      <pg-property label="Visible">
+        <pg-input-check part="visible" value="true"></pg-input-check>
+      </pg-property>
+    </pg-property-group>
+    <pg-property-group label="Appearance">
+      <pg-property label="Opacity">
+        <pg-input-range part="opacity" value="100" min="0" max="100"></pg-input-range>
+      </pg-property>
+      <pg-property label="Radius">
+        <pg-input-number part="radius" label="Corner radius" value="4" min="0" prefix-path="M4,20V11A7,7 0 0,1 11,4H20V6H11A5,5 0 0,0 6,11V20H4Z"></pg-input-number>
+      </pg-property>
+      <pg-property label="Fill">
+        <pg-input-color part="fill" value="#4F8FF9" label="Fill color"></pg-input-color>
+      </pg-property>
+      <pg-property label="Stroke">
+        <pg-input-color part="stroke" value="#453C4F" format="hex" label="Stroke color"></pg-input-color>
+      </pg-property>
+    </pg-property-group>
+    <pg-property-group label="Text">
+      <pg-property label="Font">
+        <pg-input-combobox part="font" placeholder="Font family"></pg-input-combobox>
+      </pg-property>
+      <pg-property label="Content">
+        <pg-input-textarea part="content" value="Hello World!"></pg-input-textarea>
+      </pg-property>
+      <pg-property label="Notes">
+        <pg-input-textarea-autocomplete part="notes" value="Ask @Dipper about #Gnomes"></pg-input-textarea-autocomplete>
+      </pg-property>
+      <pg-property label="Link">
+        <pg-input-text-icon part="link" value="https://pictogrammers.com" label="Link" path="M3.9,12C3.9,10.29 5.29,8.9 7,8.9H11V7H7A5,5 0 0,0 2,12A5,5 0 0,0 7,17H11V15.1H7C5.29,15.1 3.9,13.71 3.9,12M8,13H16V11H8V13M17,7H13V8.9H17C18.71,8.9 20.1,10.29 20.1,12C20.1,13.71 18.71,15.1 17,15.1H13V17H17A5,5 0 0,0 22,12A5,5 0 0,0 17,7Z"></pg-input-text-icon>
+      </pg-property>
+    </pg-property-group>
+    <pg-property-group label="Metadata">
+      <pg-button slot="actions" part="addTag" label="Add tag">
+        <pg-icon path="M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z"></pg-icon>
+      </pg-button>
+      <pg-property label="Tags">
+        <pg-input-pills part="tags"></pg-input-pills>
+      </pg-property>
+      <pg-property label="Rating">
+        <pg-input-rating part="rating" value="3"></pg-input-rating>
+      </pg-property>
+      <pg-property label="Status">
+        <pg-input-radio part="status" value="draft"></pg-input-radio>
+      </pg-property>
+      <pg-property label="Features">
+        <pg-input-check-list part="features"></pg-input-check-list>
+      </pg-property>
+      <pg-property label="Import">
+        <pg-input-file-local part="file"></pg-input-file-local>
+      </pg-property>
+    </pg-property-group>
+    <pg-property-group label="Owner" collapsible>
+      <pg-property>
+        <pg-input-user-select part="owner"></pg-input-user-select>
+      </pg-property>
+    </pg-property-group>
+    <pg-property-group label="Pixels" collapsible collapsed>
+      <pg-property>
+        <pg-input-pixel-editor part="pixels" width="16" height="16" size="10"></pg-input-pixel-editor>
+      </pg-property>
+    </pg-property-group>
+  </pg-properties>
+  <div>
+    <code>change: <span part="value"></span></code>
+  </div>
+</div>

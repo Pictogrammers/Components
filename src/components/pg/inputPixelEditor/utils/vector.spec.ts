@@ -955,24 +955,3 @@ describe('dashed strokes', () => {
     expect(normalizeVector({ ...vector, dash: 'x' as never }).dash).toBeUndefined();
   });
 });
-
-describe('patterned fills', () => {
-  const square = { type: 'rectangle', from: [0, 0], to: [5, 5] } as VectorShape;
-
-  it('mix the fill with a second color, or empty pixels, on the frame grid', () => {
-    const grid = renderVector({ shape: square, stroke: 1, fill: 2, fillPattern: 'checker', fill2: 3 }, 6, 6);
-    expect(grid[1].slice(1, 5)).toEqual([2, 3, 2, 3]);
-    expect(grid[2].slice(1, 5)).toEqual([3, 2, 3, 2]);
-    expect(grid[0][1]).toBe(1);
-    const moved = renderVector({ shape: translateShape(square, 1, 0), stroke: 0, fill: 2, fillPattern: 'checker' }, 7, 6);
-    expect(moved[1].slice(1, 5)).toEqual([2, 0, 2, 0]);
-    const dots = renderVector({ shape: square, stroke: 0, fill: 2, fillPattern: 'dots' }, 6, 6);
-    expect(dots.flat().filter(Boolean).length).toBe(9);
-  });
-
-  it('are kept only when valid, the second color with a pattern', () => {
-    expect(normalizeVector({ shape: square, stroke: 1, fill: 2, fillPattern: 'rows', fill2: 4 })).toMatchObject({ fillPattern: 'rows', fill2: 4 });
-    expect(normalizeVector({ shape: square, stroke: 1, fill: 2, fillPattern: 'nope' as never, fill2: 4 })).not.toHaveProperty('fill2');
-    expect(cloneVector({ shape: square, stroke: 1, fill: 2, fillPattern: 'grid' }).fillPattern).toBe('grid');
-  });
-});
